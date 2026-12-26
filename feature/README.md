@@ -1,8 +1,7 @@
-物件特性
-=====
+# feature/ — 可繼承行為模組
 
-這裡的物件全部都是用來讓標準物件或巫師自己設計的特殊物件繼承用﹐不能直接
-被 clone﹐有關物件特性的說明﹐你可以先查看 /doc/feature 下的檔案﹐如果仍
-然有疑問﹐直接看這裡的 code 也可以。
+`std/` 基礎類別繼承的共用行為：`combat.lpc`（戰鬥）、
+`inventory.lpc`（背包/裝備）、`skill.lpc`（技能）、`quest.lpc`（任務）。
 
-By Annihilator (06/17/95)
+新增行為：這裡加一個 feature，在對應的 `std/` 基礎類別繼承它；
+只給單一實體用的邏輯不要放這裡，放 `clone/` 或 daemon。
