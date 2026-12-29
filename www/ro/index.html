@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LithosNet RO（roBrowser）</title>
+<style>body{font-family:system-ui,"Noto Sans TC",sans-serif;background:#17202a;color:#eef;margin:0;padding:16px}main{max-width:900px;margin:auto}.card{background:#223140;border-radius:12px;padding:16px;margin:12px 0}.hint{color:#bcd}code{background:#111a22;padding:2px 6px;border-radius:4px}</style>
+</head>
+<body><main>
+<h1>LithosNet RO</h1>
+<p class="hint">設定已預填（packetver 20211103、wsProxy 5999、混淆關），開服後開本頁就能玩。</p>
+<section class="card">
+<h2>資源狀態</h2>
+<div id="status">讀取 data.ini 中…</div>
+<p class="hint">GRF 放 <code>www/ro-resources/</code>，順序改 <code>www/ro/data.ini</code>（數字小先載入、後面覆蓋前面，官方在前、自製在後）。</p>
+</section>
+<div id="robrowser"></div>
+</main>
+<script src="./Config.js"></script>
+<script type="module">
+import { parseDataIni } from './grf-order.js';
+const status = document.getElementById('status');
+try {
+  const ini = await (await fetch('./data.ini')).text();
+  const entries = parseDataIni(ini);
+  const rows = [];
+  for (const e of entries) {
+    const r = await fetch('../ro-resources/' + encodeURIComponent(e.file), { method: 'HEAD' });
+    rows.push(`${e.order}. ${e.file} — ${r.ok ? '已就緒' : '未放入（請放到 www/ro-resources/）'}`);
+  }
+  status.innerHTML = rows.join('<br>');
+} catch (err) {
+  status.textContent = '讀取 data.ini 失敗：' + err.message;
+}
+</script>
+</body></html>
