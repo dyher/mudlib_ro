@@ -1,0 +1,16 @@
+Header:
+  Type: ITEM_DB
+  Version: 3
+Body:
+  - Id: 501
+    AegisName: Red_Potion
+    Name: 紅色藥水
+    Type: Healing
+    Buy: 999
+    Weight: 70
+  - Id: 999001
+    AegisName: Rodata_Test_Item
+    Name: rodata測試物品
+    Type: Etc
+    Buy: 123
+    Weight: 1

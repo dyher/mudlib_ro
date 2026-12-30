@@ -1,0 +1,120 @@
+// rodata 偵測接線（最小版）：開服者把 rAthena 的 db/、conf/
+// 放進 mudlib/rodata/，開機時自動接上既有 resource_d /
+// battle_config，不用改 LPC、不用轉格式。
+//
+// 三層（設計見 rodata/README.md）：
+//   原始層唯讀：本 daemon 只讀 rodata/ 檔案，永不改寫。
+//   產生層快取：db 經 resource_d 既有通用 parser 解析成各
+//     daemon 的 LPC mapping（item_d by_id 等）；conf 解析成
+//     本檔 conf_cache mapping 後餵 battle_config import 槽。
+//   ES2 擴充層：rodata/addon/<同名檔> 為 LPC 側維護的擴充
+//     （ES2 形狀新增/覆蓋），走 resource_d addon 層最後載入
+//     同 id 勝出；覆蓋了哪幾筆在 log 明說，不默默吃掉。
+//
+// 誠實保留：只偵測下方已知檔名（item/mob/skill/quest db 與
+// battle conf）；npc/ 腳本等腳本橋；conf 只接 battle 一檔，
+// 且 conf/import/battle_conf.txt 差分存在時差分優先、rodata
+// conf 跳過並 log 明說；版本配對檢查未做。
+
+nosave string base;        // rodata 根（測試可 set_base 換 fixture）
+nosave mapping found;      // kind -> 偵測到的原始層路徑
+nosave mapping conf_cache; // 產生層：battle conf key -> 值
+nosave string conf_path;   // 實際套用的 conf 路徑（"" = 未套用）
+
+void create() {
+    base = "/rodata";
+    found = ([]);
+    conf_cache = ([]);
+    conf_path = "";
+}
+
+void set_base(string b) { base = b; }
+string query_base() { return base; }
+mapping query_found() { return found; }
+mapping query_conf_cache() { return conf_cache; }
+string query_conf_path() { return conf_path; }
+
+// 已知 db 檔名 -> resource_d kind。rAthena 樹的 Footer
+// Imports（db/re/...）由 resource_d 以 root=base 解析。
+mapping db_files() {
+    return ([
+        "item_db": "db/item_db.yml",
+        "mob_db": "db/mob_db.yml",
+        "skill_db": "db/skill_db.yml",
+        "quest_db": "db/quest_db.yml",
+    ]);
+}
+
+// addon 與 main 同 id 的覆蓋清單（log 用）：解析兩檔 Body
+// 的 Id 交集。解析失敗回空陣列，不擋開機。
+int *override_ids(object resource_d, string main_path,
+                  string addon_path) {
+    mapping main_doc = resource_d->parse_db_yaml_file(main_path);
+    mapping addon_doc = resource_d->parse_db_yaml_file(addon_path);
+    if (!main_doc || !addon_doc) return ({});
+    mapping main_ids = ([]);
+    foreach (mixed row in main_doc["body"])
+        if (mapp(row) && intp(row["Id"])) main_ids[row["Id"]] = 1;
+    int *out = ({});
+    foreach (mixed row in addon_doc["body"])
+        if (mapp(row) && intp(row["Id"]) && main_ids[row["Id"]])
+            out += ({ row["Id"] });
+    return out;
+}
+
+// 開機接線（boot 在 resource_d->load_all 前呼叫）。
+// 回傳偵測到的原始層檔案數；rodata 空/不存在回 0、行為與
+// 接線前完全相同（範例資料照常）。
+int apply() {
+    object resource_d = load_object("/adm/daemons/resource_d");
+    mapping files = db_files();
+    int n = 0;
+    foreach (mixed kind in keys(files)) {
+        string path = base + "/" + files[kind];
+        if (file_size(path) < 0) continue;
+        found[kind] = path;
+        n++;
+        resource_d->set_root(base);
+        resource_d->set_path(kind, path);
+        write("[rodata] " + kind + " <- " + path +
+              "（原始層唯讀）\n");
+        // ES2 擴充層：rodata/addon/ 同名檔，addon 層勝出
+        string addon = base + "/addon/" +
+            explode(files[kind], "/")[1];
+        if (file_size(addon) >= 0) {
+            resource_d->set_overlay(kind, "addon", addon);
+            foreach (mixed id in
+                     override_ids(resource_d, path, addon))
+                write("[rodata] ES2 擴充層覆蓋 " + kind +
+                      " id=" + id + "（addon 勝出）\n");
+            write("[rodata] " + kind + " addon <- " + addon + "\n");
+        }
+    }
+    // conf：battle 一檔先行。產生層先解析進 conf_cache，
+    // 再決定是否餵 battle_config import 槽。
+    string *cands = ({ base + "/conf/battle/battle.conf",
+                       base + "/conf/battle.conf" });
+    foreach (mixed cand in cands) {
+        if (file_size(cand) < 0) continue;
+        string data = read_file(cand);
+        if (!data) break;
+        conf_cache = mmorpg_parse_kv(data,
+            ([ "separator": ":", "comment": "//",
+               "sections": 0 ]));
+        if (!mapp(conf_cache)) conf_cache = ([]);
+        found["battle_conf"] = cand;
+        n++;
+        if (file_size("/conf/import/battle_conf.txt") >= 0) {
+            write("[rodata] battle conf " + cand +
+                  " 跳過：conf/import 差分優先\n");
+        } else {
+            conf_path = cand;
+            int applied = load_object("/adm/battle_config")
+                ->set_import_path(cand);
+            write("[rodata] battle conf <- " + cand +
+                  "（原始層唯讀，套用 " + applied + " 項）\n");
+        }
+        break;
+    }
+    return n;
+}

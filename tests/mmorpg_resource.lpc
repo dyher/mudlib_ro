@@ -545,4 +545,32 @@ void do_tests() {
     // 還原預設差分路徑（不存在 -> 預設值），不污染後續測試
     ASSERT_EQ(0, bcfg->set_import_path("/conf/import/battle_conf.txt"));
     ASSERT_EQ(100, bcfg->query("base_exp_rate"));
+
+    // ---- rodata 最小版：假資料放進 rodata 形狀被讀到 ----
+    // fixture：db/item_db.yml（501 Buy 999、新 id 999001）、
+    // addon/item_db.yml（501 Buy 777，ES2 擴充層覆蓋）、
+    // conf/battle/battle.conf（base_exp_rate 250）。
+    object rodata_d = load_object("/adm/daemons/rodata_d");
+    rodata_d->set_base("/tests/rodata_fixtures");
+    ASSERT_EQ(2, rodata_d->apply());   // item_db + battle_conf
+    ASSERT_EQ("/tests/rodata_fixtures/db/item_db.yml",
+              rodata_d->query_found()["item_db"]);
+    ASSERT_EQ(250, rodata_d->query_conf_cache()["base_exp_rate"]);
+    resource_d->load_all();
+    // addon 勝出：501 是 777 不是 rodata 原始層的 999
+    ASSERT_EQ(777, item_d->query_item(501)["buy"]);
+    // 原始層新 id 被讀進產生層 mapping
+    ASSERT_EQ(123, item_d->query_item(999001)["buy"]);
+    // conf 套用進 battle_config
+    ASSERT_EQ(250, bcfg->query("base_exp_rate"));
+    ASSERT_EQ(150, bcfg->query("job_exp_rate"));
+    // 還原：路徑回範例、清 overlay/root、conf 回預設差分槽
+    resource_d->set_path("item_db", "/data/item_db_sample.yml");
+    resource_d->clear_overlays();
+    resource_d->set_root("/");
+    rodata_d->set_base("/rodata");
+    ASSERT_EQ(0, bcfg->set_import_path("/conf/import/battle_conf.txt"));
+    resource_d->load_all();
+    ASSERT_EQ(10, item_d->query_item(501)["buy"]);
+    ASSERT_EQ(100, bcfg->query("base_exp_rate"));
 }

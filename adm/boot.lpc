@@ -70,7 +70,9 @@ mapping start(mapping want) {
     object packetver_d = load_object("/adm/daemons/packetver_d");
     if (packetver_d->query_mode() == "ro")
         packetver_d->define_ro_protocols();
-    // 建立世界前先匯入 rAthena 式資源（db/npc）
+    // 建立世界前先匯入 rAthena 式資源（db/npc）；
+    // rodata/ 有開服者自備的 db/conf 時先自動接線（唯讀）
+    load_object("/adm/daemons/rodata_d")->apply();
     load_object("/adm/daemons/resource_d")->load_all();
     object map_d = load_object("/adm/daemons/map_d");
     map_d->setup_world(maps);
