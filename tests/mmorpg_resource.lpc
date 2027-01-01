@@ -546,31 +546,120 @@ void do_tests() {
     ASSERT_EQ(0, bcfg->set_import_path("/conf/import/battle_conf.txt"));
     ASSERT_EQ(100, bcfg->query("base_exp_rate"));
 
-    // ---- rodata 最小版：假資料放進 rodata 形狀被讀到 ----
+    // ---- rodata：假資料放進 rodata 形狀被讀到 ----
     // fixture：db/item_db.yml（501 Buy 999、新 id 999001）、
     // addon/item_db.yml（501 Buy 777，ES2 擴充層覆蓋）、
-    // conf/battle/battle.conf（base_exp_rate 250）。
+    // db/skill_tree.yml + addon（Novice NV_BASIC 7 -> 3）、
+    // db/{item,mob,skill,quest}_db.conf + skill_tree.conf
+    // （Hercules 形狀新 id 999002~999005）、db/item_db.txt
+    // （與 yml 並存應跳過）、conf/battle/{battle,exp,drops}
+    // .conf 分檔合併 + addon/battle.conf 覆蓋 drop_rate。
     object rodata_d = load_object("/adm/daemons/rodata_d");
     rodata_d->set_base("/tests/rodata_fixtures");
-    ASSERT_EQ(2, rodata_d->apply());   // item_db + battle_conf
+    // 7 db 檔（item/skill_tree yml + 5 conf；txt 跳過不計）
+    // + 3 battle conf 分檔 + 3 npc 檔（清單 2 檔，missing
+    // 跳過、delnpc 未支援跳過；addon 同名取代不重複計，
+    // addon 獨有 extra 追加）
+    ASSERT_EQ(13, rodata_d->apply());
+    ASSERT_EQ("/tests/rodata_fixtures/npc",
+              rodata_d->query_found()["npc"]);
+    ASSERT_EQ(3, sizeof(rodata_d->query_npc_files()));
+    ASSERT_EQ("/tests/rodata_fixtures/addon/npc/cities/prontera.txt",
+              rodata_d->query_npc_files()[0]);
     ASSERT_EQ("/tests/rodata_fixtures/db/item_db.yml",
               rodata_d->query_found()["item_db"]);
+    ASSERT_EQ("/tests/rodata_fixtures/db/skill_tree.yml",
+              rodata_d->query_found()["skill_tree_db"]);
+    ASSERT_EQ("/tests/rodata_fixtures/db/item_db.conf",
+              rodata_d->query_found()["item_db_conf"]);
+    ASSERT_EQ(0, rodata_d->query_found()["item_db_txt"]);
     ASSERT_EQ(250, rodata_d->query_conf_cache()["base_exp_rate"]);
+    // 分檔合併 + addon 覆蓋：drop_rate 180 -> addon 190
+    ASSERT_EQ(300, rodata_d->query_conf_cache()["quest_exp_rate"]);
+    ASSERT_EQ(190, rodata_d->query_conf_cache()["drop_rate"]);
     resource_d->load_all();
     // addon 勝出：501 是 777 不是 rodata 原始層的 999
     ASSERT_EQ(777, item_d->query_item(501)["buy"]);
     // 原始層新 id 被讀進產生層 mapping
     ASSERT_EQ(123, item_d->query_item(999001)["buy"]);
-    // conf 套用進 battle_config
+    // skill_tree addon 覆蓋同職業條目
+    ASSERT_EQ(3, skill_d->query_tree_entry("Novice",
+                                           "NV_BASIC")["max_level"]);
+    // Hercules .conf 五表新 id/職業被讀到
+    ASSERT_EQ(456, item_d->query_item(999002)["buy"]);
+    ASSERT_EQ(321, mob_d->query_mob(999003)["hp"]);
+    ASSERT_EQ(5, skill_d->query_skill(999004)["max_level"]);
+    ASSERT_EQ(600, quest_d->query_quest(999005)["time_limit"]);
+    ASSERT_EQ(4, skill_d->query_tree_entry("Swordman",
+                                           "SM_BASH")["max_level"]);
+    // txt 與 yml 並存跳過：999007 不存在
+    ASSERT_EQ(0, item_d->query_item(999007));
+    // conf 套用進 battle_config（分檔 + addon 合併後）
     ASSERT_EQ(250, bcfg->query("base_exp_rate"));
     ASSERT_EQ(150, bcfg->query("job_exp_rate"));
-    // 還原：路徑回範例、清 overlay/root、conf 回預設差分槽
+    ASSERT_EQ(300, bcfg->query("quest_exp_rate"));
+    ASSERT_EQ(190, bcfg->query("drop_rate"));
+    // npc 接線：清單檔註冊、addon 同名取代（sprite 106 非
+    // 原始層 105）、addon 獨有 NPC 追加、warp 進表、內建
+    // 範例 npc 停用（Guide 不在表內）
+    ASSERT_EQ(106, npc_d->query_script_by_name("rodata嚮導")
+                   ["sprite"]);
+    ASSERT(npc_d->query_script_by_name("addon額外NPC"));
+    ASSERT(npc_d->query_warp("rodata_south"));
+    ASSERT_EQ(0, npc_d->query_script_by_name("Guide"));
+    ASSERT_EQ(2, npc_d->query_counts()["scripts"]);
+    // 編譯 + OnInit（addon 版）+ 對話可觸發
+    object script_d = load_object("/adm/daemons/script_d");
+    ASSERT_EQ(2, script_d->compile_all());
+    ASSERT(script_d->query_compiled("rodata嚮導") > 0);
+    ASSERT_EQ(1, script_d->query_npc_var("rodata嚮導", ".loaded"));
+    object ro_ob = clone_object("/clone/player");
+    ro_ob->setup_char(([ "char_id": 990301, "account_id": 990301,
+                         "name": "rodata測試者", "hp": 100,
+                         "exp": 0, "job": 0, "level": 1,
+                         "job_level": 1, "inventory": ([]),
+                         "skills": ([]) ]));
+    mapping ro_p = ([ "ob": ro_ob, "char_id": 990301,
+                      "account_id": 990301, "name": "rodata測試者",
+                      "map": "prontera", "conn": 0,
+                      "x": 50, "y": 50 ]);
+    script_d->talk(0, ro_p, "rodata嚮導");
+    ASSERT_EQ(1, script_d->in_dialogue(0));
+    script_d->respond(0, 0);   // close ack -> end
+    ASSERT_EQ(0, script_d->in_dialogue(0));
+    // 還原：路徑回範例、conf kind 停用、清 overlay/root、
+    // conf 回預設差分槽，不污染後續測試
     resource_d->set_path("item_db", "/data/item_db_sample.yml");
+    resource_d->set_path("skill_tree_db",
+                         "/data/skill_tree_db_sample.yml");
+    foreach (mixed kind in ({ "item_db_conf", "mob_db_conf",
+            "skill_db_conf", "skill_tree_conf", "quest_db_conf" }))
+        resource_d->set_path(kind, "");
+    resource_d->clear_overlays();
+    resource_d->set_root("/");
+    resource_d->set_path("npc", "/data/npc_sample.txt");
+    ASSERT_EQ(0, bcfg->set_import_path("/conf/import/battle_conf.txt"));
+    resource_d->load_all();
+    script_d->compile_all();   // 範例 npc 重新編譯，不污染後續
+    ASSERT(npc_d->query_script_by_name("Guide"));
+    ASSERT_EQ(10, item_d->query_item(501)["buy"]);
+    ASSERT_EQ(100, bcfg->query("base_exp_rate"));
+    ASSERT_EQ(100, bcfg->query("drop_rate"));
+    // txt-only 舊樹：無 yml 時 item_db.txt 啟用；npc 無
+    // scripts_*.conf 清單時遞迴掃 .txt
+    rodata_d->set_base("/tests/rodata_fixtures_txt");
+    ASSERT_EQ(2, rodata_d->apply());
+    ASSERT_EQ("/tests/rodata_fixtures_txt/db/item_db.txt",
+              rodata_d->query_found()["item_db_txt"]);
+    ASSERT_EQ("/tests/rodata_fixtures_txt/npc/sub/scan.txt",
+              rodata_d->query_npc_files()[0]);
+    resource_d->load_kind("item_db_txt");
+    ASSERT_EQ(222, item_d->query_item(999006)["buy"]);
+    resource_d->set_path("item_db_txt", "/data/item_db_sample.txt");
+    resource_d->set_path("npc", "/data/npc_sample.txt");
     resource_d->clear_overlays();
     resource_d->set_root("/");
     rodata_d->set_base("/rodata");
-    ASSERT_EQ(0, bcfg->set_import_path("/conf/import/battle_conf.txt"));
-    resource_d->load_all();
-    ASSERT_EQ(10, item_d->query_item(501)["buy"]);
-    ASSERT_EQ(100, bcfg->query("base_exp_rate"));
+    resource_d->load_kind("item_db_txt");
+    ASSERT_EQ(300, item_d->query_item(602)["buy"]);
 }

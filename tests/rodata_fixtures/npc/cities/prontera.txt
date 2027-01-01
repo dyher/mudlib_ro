@@ -1,0 +1,6 @@
+prontera,51,58,4	script	rodata嚮導	105,{
+	mes "[rodata嚮導]";
+	mes "原始層版本。";
+	close;
+	end;
+}

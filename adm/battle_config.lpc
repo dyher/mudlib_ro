@@ -100,6 +100,35 @@ int set_import_path(string path) {
     import_path = path;
     return load_import();
 }
+// 直接以已解析的 key->值 mapping 設差分（rodata 多檔合併
+// 用）：驗證規則與 load_import 相同（只接受已知 key 的整數
+// 值、yes/no 轉 1/0、未知忽略並 log）。source 僅作 log 與
+// query_import_path 標記，不讀檔。回套用筆數。
+int set_import_values(mapping values, string source) {
+    import_loaded = 1;
+    import_values = ([]);
+    import_path = source;
+    mapping cfg = config();
+    int applied = 0;
+    foreach (mixed key in keys(values)) {
+        mixed v = values[key];
+        if (stringp(v)) {
+            string low = lower_case(v);
+            if (low == "yes" || low == "true") v = 1;
+            else if (low == "no" || low == "false") v = 0;
+        }
+        if (member_array(key, keys(cfg)) < 0 || !intp(v)) {
+            write("[battle] import 忽略未知/非整數設定 " + key + "\n");
+            continue;
+        }
+        import_values[key] = v;
+        applied++;
+    }
+    if (applied)
+        write("[battle] import " + source + " 套用 " +
+              applied + " 項差分\n");
+    return applied;
+}
 string query_import_path() { return import_path; }
 mapping query_import_values() {
     ensure_import();

@@ -1,0 +1,8 @@
+Header:
+  Type: SKILL_TREE_DB
+  Version: 1
+Body:
+  - Job: Novice
+    Tree:
+      - Name: NV_BASIC
+        MaxLevel: 7

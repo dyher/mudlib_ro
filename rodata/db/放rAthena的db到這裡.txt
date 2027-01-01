@@ -1,5 +1,7 @@
 把你自己 rAthena 的 db/ 資料夾內容放進這裡（物品、怪物、技能等資料表）。
 
-已接線（2026-12-30 最小版）：已知檔名開機自動讀取，見上一層 README 的狀態段。
+已接線（2026-12-31 擴表批）：item/mob/skill/skill_tree/quest 的
+YAML、舊式 item_db.txt（無 yml 時）、Hercules .conf 五表，
+開機自動讀取，見上一層 README 的狀態段。
 原始層唯讀：server 只讀不改你的檔案。repo 不附 rAthena 資料，請自備。
 詳見上一層 README.md。

@@ -1,0 +1,1 @@
+prontera,52,8,0	warp	rodata_south	2,2,prt_fild08,50,90

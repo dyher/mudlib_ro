@@ -1,0 +1,5 @@
+prontera,49,58,4	script	addon額外NPC	105,{
+	mes "[addon額外NPC]";
+	close;
+	end;
+}

@@ -1,5 +1,6 @@
 把你自己 rAthena 的 conf/ 資料夾內容放進這裡（伺服器設定）。
 
-已接線（2026-12-30 最小版）：已知檔名開機自動讀取，見上一層 README 的狀態段。
+已接線（2026-12-31 擴表批）：conf/battle/ 已知分檔合併讀取
+（或 conf/battle.conf 單檔），見上一層 README 的狀態段。
 原始層唯讀：server 只讀不改你的檔案。repo 不附 rAthena 資料，請自備。
 詳見上一層 README.md。

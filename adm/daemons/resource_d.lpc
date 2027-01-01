@@ -335,13 +335,27 @@ mixed load_kind_path(string kind, string path) {
         return load_object("/adm/daemons/quest_d")->load_yaml(path);
     if (kind == "quest_db_conf")
         return load_object("/adm/daemons/quest_d")->load_conf(path);
-    if (kind == "npc")
-        return load_object("/adm/daemons/npc_d")->load_npc(path);
+    if (kind == "npc") {
+        // 逐檔失敗不拖垮整棵樹：catch 後 log 繼續下一檔
+        // （rodata npc 多檔接線；缺檔 load_npc 本就 log 回 0）。
+        mapping npc_counts;
+        mixed err = catch(npc_counts =
+            load_object("/adm/daemons/npc_d")->load_npc(path));
+        if (err) {
+            write("[resource] npc 載入失敗跳過 " + path +
+                  "：" + err + "\n");
+            return load_object("/adm/daemons/npc_d")
+                ->query_counts();
+        }
+        return npc_counts;
+    }
     return 0;
 }
 
-// 三層載入：pre -> main -> addon，筆數加總（npc 的 counts mapping
-// 逐鍵加總）。同 id 覆寫由各 daemon 的 id 索引完成。
+// 三層載入：pre -> main -> addon，筆數加總。同 id 覆寫由
+// 各 daemon 的 id 索引完成。npc 例外：load_npc 回的是
+// npc_d 累計表（既有語意），多檔逐鍵加總會重複計，故
+// 以最後累計值為準（load_all 載入前已 reset）。
 mixed load_kind(string kind) {
     mapping ov = query_overlay(kind);
     mixed total = kind == "npc"
@@ -349,7 +363,9 @@ mixed load_kind(string kind) {
     mixed *seq = ov["pre"] + ({ ov["main"] }) + ov["addon"];
     foreach (mixed path in seq) {
         mixed n = load_kind_path(kind, path);
-        if (mapp(total) && mapp(n))
+        if (kind == "npc" && mapp(n))
+            total = n;
+        else if (mapp(total) && mapp(n))
             foreach (mixed k in keys(n))
                 total[k] = (total[k] ? total[k] : 0) + n[k];
         else if (intp(n))

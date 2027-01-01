@@ -37,6 +37,9 @@ mixed script_command(int session, string name, mixed *args, mixed data,
             mapping cur = mmorpg_script_current(session);
             return cur ? cur["function"] : "?";
         }
+        // mapping 引數穿越 handler 邊界（LPC 收到真 mapping）
+        case "mapprobe":
+            return mapp(args[0]) ? args[0]["hp"] : -1;
         // 變數參照寫回：fillxy 寫 args 0..2、
         // fillidx 寫 indexed 變數、badref 試圖
         // 寫 value 引數（引擎必須報錯）
@@ -420,4 +423,89 @@ void do_tests() {
     ASSERT_EQ(1, pi["ok"]);
     ASSERT(member_array("helper", pi["functions"]) >= 0);
     ASSERT(member_array("helper", pi["commands"]) >= 0);
+
+    // ---- mapping（腳本橋第一步，LPC 形狀）----
+    // 字面量、鍵讀取（字串/整數鍵）、缺鍵回 0、大小
+    r = run_src(
+        ".@m = ([ \"hp\": 100, \"name\": \"Hero\", 501: 3 ]);\n" +
+        "if (.@m[\"missing\"] == 0 && .@m[\"name\"] == \"Hero\")\n" +
+        "    return .@m[\"hp\"] + .@m[501] + getmapsize(.@m);\n" +
+        "return -1;\n");
+    ASSERT_EQ(106, r["value"]);   // 100 + 3 + 3
+    // 空 mapping、尾逗號、真值（空為假、非空為真）、空相等
+    r = run_src(
+        ".@e = ([]);\n" +
+        ".@m = ([ \"a\": 1, ]);\n" +
+        "if (!.@e && .@m && .@e == ([])) return getmapsize(.@e) + 1;\n" +
+        "return -1;\n");
+    ASSERT_EQ(1, r["value"]);
+    // 鍵賦值/覆寫、複合賦值、++/--（前置與後置）、set 形、動態鍵
+    r = run_src(
+        ".@m = ([ \"n\": 10 ]);\n" +
+        ".@m[\"n\"] += 5;\n" +
+        ".@old = .@m[\"n\"]++;\n" +
+        ".@new = ++.@m[\"n\"];\n" +
+        "set .@m[\"x\"], 7;\n" +
+        ".@k$ = \"x\";\n" +
+        "return .@old * 1000 + .@new * 10 + .@m[.@k$] - 7;\n");
+    ASSERT_EQ(15170, r["value"]);   // old=15 new=17 x=7
+    // 未設定變數以字串鍵寫入自動生 mapping；巢狀自動生
+    r = run_src(
+        ".@m[\"a\"][\"b\"] = 42;\n" +
+        ".@m[\"a\"][\"c\"]++;\n" +
+        "return .@m[\"a\"][\"b\"] + .@m[\"a\"][\"c\"];\n");
+    ASSERT_EQ(43, r["value"]);
+    // 巢狀字面量、mapping 裡放陣列、陣列裡放 mapping
+    r = run_src(
+        ".@m = ([ \"bag\": { 501, 502 },\n" +
+        "         \"pos\": ([ \"x\": 3, \"y\": 4 ]) ]);\n" +
+        "setarray .@rows[0], ([ \"id\": 1 ]), ([ \"id\": 2 ]);\n" +
+        ".@m[\"bag\"][0] = 999;\n" +
+        "return .@m[\"bag\"][0] + .@m[\"pos\"][\"y\"]" +
+        " + .@rows[1][\"id\"];\n");
+    ASSERT_EQ(1005, r["value"]);   // 999 + 4 + 2
+    // 聯集 +（右勝、運算元不被改）、陣列串接 +
+    r = run_src(
+        ".@a = ([ \"x\": 1, \"y\": 2 ]);\n" +
+        ".@b = .@a + ([ \"y\": 20, \"z\": 30 ]);\n" +
+        "setarray .@arr[0], 1, 2;\n" +
+        ".@cat = .@arr + { 3 };\n" +
+        "return .@a[\"y\"] * 1000 + .@b[\"y\"] * 10 + .@b[\"z\"]\n" +
+        " + getarraysize(.@cat) - 33;\n");
+    ASSERT_EQ(2200, r["value"]);   // a.y=2 b.y=20 b.z=30 cat=3
+    // mapkeys 迭代求和、mapdelete 回傳
+    r = run_src(
+        ".@m = ([ \"a\": 1, \"b\": 2, \"c\": 3 ]);\n" +
+        ".@keys = mapkeys(.@m);\n" +
+        ".@sum = 0;\n" +
+        "for (.@i = 0; .@i < getarraysize(.@keys); .@i++)\n" +
+        "    .@sum += .@m[.@keys[.@i]];\n" +
+        ".@d1 = mapdelete(.@m, \"b\");\n" +
+        ".@d2 = mapdelete(.@m, \"nope\");\n" +
+        "return .@sum * 100 + getmapsize(.@m) * 10 + .@d1 + .@d2;\n");
+    ASSERT_EQ(621, r["value"]);   // sum=6 size=2 d1=1 d2=0
+    // 與 LPC store 互通：script 寫入的 mapping LPC 直接讀，
+    // LPC 預置的 mapping script 直接讀（同一真值形狀）
+    r = run_src(
+        ".NpcMap = ([ \"hp\": 77 ]);\n" +
+        "return .NpcMap[\"hp\"];\n");
+    ASSERT_EQ(77, r["value"]);
+    ASSERT(mapp(npc_vars[".NpcMap"]));
+    ASSERT_EQ(77, npc_vars[".NpcMap"]["hp"]);
+    char_vars["PresetMap"] = ([ "mp": 55 ]);
+    r = run_src("return PresetMap[\"mp\"];\n");
+    ASSERT_EQ(55, r["value"]);
+    // mapping 穿越函式回傳與 handler 引數邊界
+    mmorpg_script_compile(
+        "return ([ \"v\": getarg(0) * 2 ]);\n",
+        ([ "name": "F_TestMap", "function": 1 ]));
+    r = run_src(
+        ".@m = F_TestMap(21);\n" +
+        "return .@m[\"v\"] + mapprobe(([ \"hp\": 8 ]));\n");
+    ASSERT_EQ(50, r["value"]);   // 42 + 8
+    // 舊陣列形狀不受影響：數字鍵寫未設定變數仍生陣列
+    r = run_src(
+        ".@a[2] = 9;\n" +
+        "return getarraysize(.@a) * 10 + .@a[2];\n");
+    ASSERT_EQ(39, r["value"]);
 }

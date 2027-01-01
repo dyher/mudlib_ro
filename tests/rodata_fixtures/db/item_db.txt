@@ -1,0 +1,2 @@
+// rodata fixture：與 item_db.yml 並存，應被跳過（yml 勝出）
+999007,Rodata_Txt_Skip,Skip Me,3,111,55,10,0,0,0,0

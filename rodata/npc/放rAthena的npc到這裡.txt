@@ -1,6 +1,8 @@
 把你自己 rAthena 的 npc/ 資料夾內容放進這裡（NPC 腳本）。
 
-注意：npc 是腳本執行，要等腳本橋（rAthena 風格前端自行實現、mapping 先行）
-才會真的跑；解析器與腳本橋都尚未實作（2026-12-30 占位批）。
-原始層唯讀：之後 server 只讀不改你的檔案。repo 不附 rAthena 資料，請自備。
-詳見上一層 README.md。
+狀態（2026-12-31）：已接線。npc/scripts_*.conf 清單存在時照清單
+（npc: <path> 行）載入，否則遞迴掃 npc/ 下所有 .txt。偵測到檔案時
+內建範例 npc 停用，腳本經 script_d 編譯執行。
+ES2 擴充層：../addon/npc/ 放同相對路徑檔可取代原始檔（log 明說），
+獨有 .txt 會追加載入。原始層唯讀，server 只讀不改你的檔案。
+repo 不附 rAthena 資料，請自備。詳見上一層 README.md。

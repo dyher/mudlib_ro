@@ -1,0 +1,9 @@
+prontera,51,58,4	script	rodata嚮導	106,{
+	mes "[rodata嚮導]";
+	mes "addon 覆蓋版本。";
+	close;
+	end;
+OnInit:
+	.loaded = 1;
+	end;
+}

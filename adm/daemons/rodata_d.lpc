@@ -1,5 +1,5 @@
-// rodata 偵測接線（最小版）：開服者把 rAthena 的 db/、conf/
-// 放進 mudlib/rodata/，開機時自動接上既有 resource_d /
+// rodata 偵測接線：開服者把 rAthena（或 Hercules）的 db/、
+// conf/ 放進 mudlib/rodata/，開機時自動接上既有 resource_d /
 // battle_config，不用改 LPC、不用轉格式。
 //
 // 三層（設計見 rodata/README.md）：
@@ -10,56 +10,258 @@
 //   ES2 擴充層：rodata/addon/<同名檔> 為 LPC 側維護的擴充
 //     （ES2 形狀新增/覆蓋），走 resource_d addon 層最後載入
 //     同 id 勝出；覆蓋了哪幾筆在 log 明說，不默默吃掉。
+//     battle conf 的 addon 為 rodata/addon/battle.conf，同 key
+//     勝出並 log。
 //
-// 誠實保留：只偵測下方已知檔名（item/mob/skill/quest db 與
-// battle conf）；npc/ 腳本等腳本橋；conf 只接 battle 一檔，
-// 且 conf/import/battle_conf.txt 差分存在時差分優先、rodata
-// conf 跳過並 log 明說；版本配對檢查未做。
+// 偵測範圍（resource_d 已支援 kind 全接）：
+//   YAML：item/mob/skill/quest db + skill_tree.yml
+//   舊式 txt：item_db.txt（僅在 item_db.yml 缺席時啟用，
+//     兩者並存時 yml 勝出、txt 跳過並 log）
+//   Hercules .conf：item/mob/skill/quest/skill_tree conf
+//     （db/ 下，次選 db/re/ 或 db/pre-re/，依 resource_d
+//     mode 排序）；與 YAML 並存時依 load_all 既有順序
+//     conf 後載覆寫同 id，並 log 提醒混樹。
+//   conf：conf/battle/ 下已知分檔（battle/exp/drops/…）
+//     合併解析，addon/battle.conf 最後覆蓋。
+//
+// npc/ 接線（2026-12-31 第五批）：npc/scripts_*.conf 清單
+// 存在時照清單（npc: <path> 行，路徑相對 rodata 根或 npc/
+// 目錄），否則遞迴掃 npc/**/*.txt（排序確定）。偵測到檔案
+// 時停用內建範例 npc（paths["npc"]="")、清單走 resource_d
+// npc kind 的 addon 層逐檔 load_npc，script_d compile_all
+// 照常編譯執行（OnInit/對話/事件同內建形狀）。addon/npc/
+// 同相對路徑檔取代原始檔（不重複載入）並 log，addon 獨有
+// .txt 追加在清單尾。清單指到不存在的檔逐檔 log 跳過，
+// 不拖垮開機；單檔解析失敗由 npc_d/script_d 逐檔 log。
+//
+// 誠實保留：沒有 daemon
+// 消費者的表（refine/status/job_stats/exp 等）不偵測，
+// 清單與原因見 rodata/README.md；conf/import 差分存在時
+// 差分優先、rodata conf 跳過並 log；packetver/資料版本
+// 配對檢查未做；真 rAthena/Hercules 樹未實測（假 fixture）。
 
 nosave string base;        // rodata 根（測試可 set_base 換 fixture）
 nosave mapping found;      // kind -> 偵測到的原始層路徑
 nosave mapping conf_cache; // 產生層：battle conf key -> 值
-nosave string conf_path;   // 實際套用的 conf 路徑（"" = 未套用）
+nosave string conf_path;   // 實際套用的 conf 來源（"" = 未套用）
+nosave mixed *npc_files;   // 實際接線的 npc 檔（addon 取代後）
 
 void create() {
     base = "/rodata";
     found = ([]);
     conf_cache = ([]);
     conf_path = "";
+    npc_files = ({});
 }
 
 void set_base(string b) { base = b; }
 string query_base() { return base; }
 mapping query_found() { return found; }
+mixed *query_npc_files() { return npc_files; }
 mapping query_conf_cache() { return conf_cache; }
 string query_conf_path() { return conf_path; }
 
-// 已知 db 檔名 -> resource_d kind。rAthena 樹的 Footer
-// Imports（db/re/...）由 resource_d 以 root=base 解析。
-mapping db_files() {
-    return ([
-        "item_db": "db/item_db.yml",
-        "mob_db": "db/mob_db.yml",
-        "skill_db": "db/skill_db.yml",
-        "quest_db": "db/quest_db.yml",
+// 已知 db kind -> 候選相對路徑（依序取第一個存在的）。
+// rAthena 樹的 Footer Imports（db/re/...）由 resource_d
+// 以 root=base 解析。Hercules .conf 的 re/pre-re 次序依
+// resource_d mode：Renewal 先 re、Prerenewal 先 pre-re。
+mapping db_files(object resource_d) {
+    string *mode_dirs = resource_d->query_mode() == "Prerenewal"
+        ? ({ "pre-re", "re" }) : ({ "re", "pre-re" });
+    mapping files = ([
+        "item_db": ({ "db/item_db.yml" }),
+        "mob_db": ({ "db/mob_db.yml" }),
+        "skill_db": ({ "db/skill_db.yml" }),
+        "skill_tree_db": ({ "db/skill_tree.yml",
+                            "db/skill_tree_db.yml" }),
+        "quest_db": ({ "db/quest_db.yml" }),
+        "item_db_txt": ({ "db/item_db.txt" }),
     ]);
+    foreach (mixed kind in ({ "item_db", "mob_db", "skill_db",
+                              "quest_db" })) {
+        string name = kind + ".conf";
+        files[kind + "_conf"] = ({ "db/" + name,
+            "db/" + mode_dirs[0] + "/" + name,
+            "db/" + mode_dirs[1] + "/" + name });
+    }
+    files["skill_tree_conf"] = ({ "db/skill_tree.conf",
+        "db/" + mode_dirs[0] + "/skill_tree.conf",
+        "db/" + mode_dirs[1] + "/skill_tree.conf" });
+    return files;
 }
 
-// addon 與 main 同 id 的覆蓋清單（log 用）：解析兩檔 Body
-// 的 Id 交集。解析失敗回空陣列，不擋開機。
-int *override_ids(object resource_d, string main_path,
-                  string addon_path) {
-    mapping main_doc = resource_d->parse_db_yaml_file(main_path);
-    mapping addon_doc = resource_d->parse_db_yaml_file(addon_path);
-    if (!main_doc || !addon_doc) return ({});
-    mapping main_ids = ([]);
-    foreach (mixed row in main_doc["body"])
-        if (mapp(row) && intp(row["Id"])) main_ids[row["Id"]] = 1;
-    int *out = ({});
-    foreach (mixed row in addon_doc["body"])
-        if (mapp(row) && intp(row["Id"]) && main_ids[row["Id"]])
-            out += ({ row["Id"] });
+// conf/battle/ 已知分檔（rAthena 形狀）：全部合併進
+// conf_cache，後列者同 key 覆蓋先列者；battle.conf 本體
+// 最後（它在上游是匯總入口）。未知 key 由 battle_config
+// 忽略並 log，不在本層假裝支援。
+string *battle_conf_files() {
+    return ({ "exp", "drops", "monster", "player", "skill",
+              "status", "items", "party", "pet", "homunc",
+              "guild", "feature", "misc", "client", "gm",
+              "battle" });
+}
+
+// 列的識別鍵：Id 優先，其次 Job（skill_tree 列）。
+mixed row_key(mapping row) {
+    if (intp(row["Id"])) return row["Id"];
+    if (stringp(row["Job"])) return row["Job"];
+    return 0;
+}
+
+// addon 與 main 同識別鍵的覆蓋清單（log 用）。YAML 走
+// parse_db_yaml_file、Hercules .conf 走 parse_conf_db_file
+// （root key = kind 去掉 _conf 後綴）；skill_tree_conf 頂層
+// 每鍵一職業，以職業名比對；txt 不解析（回空陣列）。
+// 解析失敗回空陣列，不擋開機。
+mixed *override_keys(object resource_d, string kind,
+                     string main_path, string addon_path) {
+    mixed *main_rows, *addon_rows;
+    if (kind == "item_db_txt") return ({});
+    if (kind == "skill_tree_conf") {
+        mapping a = resource_d->parse_libconfig_file(main_path);
+        mapping b = resource_d->parse_libconfig_file(addon_path);
+        if (!a || !b) return ({});
+        mixed *out = ({});
+        foreach (mixed job in keys(b))
+            if (member_array(job, keys(a)) >= 0) out += ({ job });
+        return out;
+    }
+    if (member_array(kind, ({ "item_db_conf", "mob_db_conf",
+            "skill_db_conf", "quest_db_conf" })) >= 0) {
+        string root_key = kind[0..<6];
+        main_rows = resource_d->parse_conf_db_file(main_path,
+                                                   root_key);
+        addon_rows = resource_d->parse_conf_db_file(addon_path,
+                                                    root_key);
+    } else {
+        mapping a = resource_d->parse_db_yaml_file(main_path);
+        mapping b = resource_d->parse_db_yaml_file(addon_path);
+        if (!a || !b) return ({});
+        main_rows = a["body"];
+        addon_rows = b["body"];
+    }
+    if (!arrayp(main_rows) || !arrayp(addon_rows)) return ({});
+    mapping main_keys = ([]);
+    foreach (mixed row in main_rows)
+        if (mapp(row) && row_key(row)) main_keys[row_key(row)] = 1;
+    mixed *out = ({});
+    foreach (mixed row in addon_rows)
+        if (mapp(row) && row_key(row) && main_keys[row_key(row)])
+            out += ({ row_key(row) });
     return out;
+}
+
+// 路徑的檔名段（addon 同名檔用）。
+string base_name(string path) {
+    string *parts = explode(path, "/");
+    return parts[sizeof(parts) - 1];
+}
+
+// ---- npc/ 接線 ------------------------------------------------
+
+int ends_with(string s, string suffix) {
+    int n = strlen(s), m = strlen(suffix);
+    return n >= m && s[n - m..] == suffix;
+}
+
+// 遞迴掃 dir 下 .txt，回相對路徑陣列（get_dir 已排序，
+// 深度上限防 symlink 迴圈把開機拖死）。
+mixed *scan_npc_txt(string dir, string rel, int depth) {
+    mixed *out = ({});
+    if (depth > 8) return out;
+    foreach (mixed entry in get_dir(dir + "/", -1)) {
+        string name = entry[0];
+        if (name == "." || name == "..") continue;
+        // 占位說明檔不是腳本：rodata 空著時不能因此停用範例
+        if (name == "放rAthena的npc到這裡.txt") continue;
+        if (entry[1] == -2)
+            out += scan_npc_txt(dir + "/" + name,
+                                rel + name + "/", depth + 1);
+        else if (ends_with(lower_case(name), ".txt"))
+            out += ({ rel + name });
+    }
+    return out;
+}
+
+// npc/scripts_*.conf 清單（rAthena/Hercules 形狀）：
+// 回 ([ "found": 是否有清單檔, "files": 相對路徑陣列 ])。
+// npc: 行路徑可寫 npc/cities/x.txt（相對 rodata 根）或
+// cities/x.txt（相對 npc/）；不存在的檔逐檔 log 跳過；
+// delnpc: 未支援、log 明說不假裝。
+mapping npc_list_from_conf() {
+    mixed *files = ({});
+    mapping seen = ([]);
+    int found_conf = 0;
+    foreach (mixed entry in get_dir(base + "/npc/", -1)) {
+        string name = entry[0];
+        if (entry[1] == -2) continue;
+        if (name[0..7] != "scripts_" ||
+            !ends_with(lower_case(name), ".conf")) continue;
+        found_conf = 1;
+        string data = read_file(base + "/npc/" + name);
+        if (!data) continue;
+        foreach (mixed raw in explode(data, "\n")) {
+            string line = trim(raw);
+            if (line == "" || line[0..1] == "//") continue;
+            if (line[0..6] == "delnpc:") {
+                write("[rodata] npc delnpc 未支援，跳過：" +
+                      line + "\n");
+                continue;
+            }
+            if (line[0..3] != "npc:") continue;
+            string path = trim(line[4..]);
+            string rel = path[0..3] == "npc/" ? path[4..] : path;
+            if (seen[rel]) continue;
+            seen[rel] = 1;
+            if (file_size(base + "/npc/" + rel) < 0) {
+                write("[rodata] npc 清單檔不存在，跳過：" +
+                      base + "/npc/" + rel + "\n");
+                continue;
+            }
+            files += ({ rel });
+        }
+    }
+    return ([ "found": found_conf, "files": files ]);
+}
+
+// npc 接線：回實際接線檔數（0 = rodata/npc 空或不存在，
+// 內建範例 npc 照常、不動 resource_d 設定）。
+int apply_npc(object resource_d) {
+    npc_files = ({});
+    mapping listed = npc_list_from_conf();
+    mixed *rels = listed["found"] ? listed["files"]
+        : scan_npc_txt(base + "/npc", "", 0);
+    if (!sizeof(rels)) return 0;
+    mapping seen = ([]);
+    mixed *final = ({});
+    foreach (mixed rel in rels) {
+        seen[rel] = 1;
+        string addon = base + "/addon/npc/" + rel;
+        if (file_size(addon) >= 0) {
+            write("[rodata] ES2 擴充層覆蓋 npc 檔 " + rel +
+                  "（addon 勝出）\n");
+            final += ({ addon });
+        } else
+            final += ({ base + "/npc/" + rel });
+    }
+    // addon 獨有 .txt 追加（ES2 形狀新增 NPC，不動原始層）
+    foreach (mixed rel in scan_npc_txt(base + "/addon/npc", "", 0))
+        if (!seen[rel]) {
+            seen[rel] = 1;
+            write("[rodata] npc addon 新增 " + rel + "\n");
+            final += ({ base + "/addon/npc/" + rel });
+        }
+    npc_files = final;
+    found["npc"] = base + "/npc";
+    // 停用內建範例 npc，清單走 addon 層逐檔載入（load_all
+    // 先 reset npc_d，計數以 npc_d 累計表為準）。
+    resource_d->set_path("npc", "");
+    resource_d->set_overlay("npc", "addon", final);
+    write("[rodata] npc <- " + base + "/npc（" +
+          (listed["found"] ? "scripts_*.conf 清單" : "遞迴掃 .txt") +
+          "，" + sizeof(final) +
+          " 檔，原始層唯讀，內建範例 npc 停用）\n");
+    return sizeof(final);
 }
 
 // 開機接線（boot 在 resource_d->load_all 前呼叫）。
@@ -67,11 +269,38 @@ int *override_ids(object resource_d, string main_path,
 // 接線前完全相同（範例資料照常）。
 int apply() {
     object resource_d = load_object("/adm/daemons/resource_d");
-    mapping files = db_files();
+    mapping files = db_files(resource_d);
+    found = ([]);
     int n = 0;
-    foreach (mixed kind in keys(files)) {
-        string path = base + "/" + files[kind];
-        if (file_size(path) < 0) continue;
+    // 固定順序（mapping keys 無序）：YAML -> txt -> conf，
+    // 讓 txt/conf 的並存判斷有確定結果。
+    string *order = ({ "item_db", "mob_db", "skill_db",
+        "skill_tree_db", "quest_db", "item_db_txt",
+        "item_db_conf", "mob_db_conf", "skill_db_conf",
+        "skill_tree_conf", "quest_db_conf" });
+    foreach (mixed kind in order) {
+        string path = 0;
+        foreach (mixed rel in files[kind])
+            if (file_size(base + "/" + rel) >= 0) {
+                path = base + "/" + rel;
+                break;
+            }
+        if (!path) continue;
+        if (kind == "item_db_txt" && found["item_db"]) {
+            write("[rodata] item_db.txt 跳過：item_db.yml " +
+                  "並存時以 yml 為準\n");
+            continue;
+        }
+        if (kind != "skill_tree_conf" &&
+            member_array(kind, ({ "item_db_conf", "mob_db_conf",
+                "skill_db_conf", "quest_db_conf" })) >= 0 &&
+            found[kind[0..<6]]) {
+            write("[rodata] " + kind + " 與 YAML 並存：" +
+                  "依 load_all 順序 conf 後載覆寫同 id\n");
+        }
+        if (kind == "skill_tree_conf" && found["skill_tree_db"])
+            write("[rodata] skill_tree_conf 與 skill_tree.yml " +
+                  "並存：conf 後載覆寫同職業條目\n");
         found[kind] = path;
         n++;
         resource_d->set_root(base);
@@ -79,42 +308,72 @@ int apply() {
         write("[rodata] " + kind + " <- " + path +
               "（原始層唯讀）\n");
         // ES2 擴充層：rodata/addon/ 同名檔，addon 層勝出
-        string addon = base + "/addon/" +
-            explode(files[kind], "/")[1];
+        string addon = base + "/addon/" + base_name(path);
         if (file_size(addon) >= 0) {
             resource_d->set_overlay(kind, "addon", addon);
-            foreach (mixed id in
-                     override_ids(resource_d, path, addon))
+            foreach (mixed key in
+                     override_keys(resource_d, kind, path, addon))
                 write("[rodata] ES2 擴充層覆蓋 " + kind +
-                      " id=" + id + "（addon 勝出）\n");
+                      " id=" + key + "（addon 勝出）\n");
             write("[rodata] " + kind + " addon <- " + addon + "\n");
         }
     }
-    // conf：battle 一檔先行。產生層先解析進 conf_cache，
-    // 再決定是否餵 battle_config import 槽。
-    string *cands = ({ base + "/conf/battle/battle.conf",
-                       base + "/conf/battle.conf" });
-    foreach (mixed cand in cands) {
-        if (file_size(cand) < 0) continue;
-        string data = read_file(cand);
-        if (!data) break;
-        conf_cache = mmorpg_parse_kv(data,
-            ([ "separator": ":", "comment": "//",
-               "sections": 0 ]));
-        if (!mapp(conf_cache)) conf_cache = ([]);
-        found["battle_conf"] = cand;
-        n++;
-        if (file_size("/conf/import/battle_conf.txt") >= 0) {
-            write("[rodata] battle conf " + cand +
-                  " 跳過：conf/import 差分優先\n");
-        } else {
-            conf_path = cand;
-            int applied = load_object("/adm/battle_config")
-                ->set_import_path(cand);
-            write("[rodata] battle conf <- " + cand +
-                  "（原始層唯讀，套用 " + applied + " 項）\n");
-        }
-        break;
+    // conf：conf/battle/ 已知分檔合併（或 conf/battle.conf
+    // 單檔形狀），addon/battle.conf 最後覆蓋。產生層先解析
+    // 進 conf_cache，再決定是否餵 battle_config。
+    conf_cache = ([]);
+    conf_path = "";
+    string *conf_files = ({});
+    foreach (mixed name in battle_conf_files()) {
+        string cand = base + "/conf/battle/" + name + ".conf";
+        if (file_size(cand) >= 0) conf_files += ({ cand });
     }
+    if (!sizeof(conf_files) &&
+        file_size(base + "/conf/battle.conf") >= 0)
+        conf_files = ({ base + "/conf/battle.conf" });
+    if (sizeof(conf_files)) {
+        foreach (mixed cand in conf_files) {
+            string data = read_file(cand);
+            if (!data) continue;
+            mapping doc = mmorpg_parse_kv(data,
+                ([ "separator": ":", "comment": "//",
+                   "sections": 0 ]));
+            if (mapp(doc))
+                foreach (mixed k in keys(doc))
+                    conf_cache[k] = doc[k];
+            found["battle_conf:" + base_name(cand)] = cand;
+            n++;
+            write("[rodata] battle conf 分檔 <- " + cand +
+                  "（原始層唯讀）\n");
+        }
+        // ES2 擴充層：addon/battle.conf 同 key 勝出並 log
+        string addon = base + "/addon/battle.conf";
+        if (file_size(addon) >= 0) {
+            string data = read_file(addon);
+            mapping doc = data ? mmorpg_parse_kv(data,
+                ([ "separator": ":", "comment": "//",
+                   "sections": 0 ])) : 0;
+            if (mapp(doc))
+                foreach (mixed k in keys(doc)) {
+                    if (member_array(k, keys(conf_cache)) >= 0)
+                        write("[rodata] ES2 擴充層覆蓋 battle " +
+                              "conf key=" + k + "（addon 勝出）\n");
+                    conf_cache[k] = doc[k];
+                }
+            write("[rodata] battle conf addon <- " + addon + "\n");
+        }
+        if (file_size("/conf/import/battle_conf.txt") >= 0) {
+            write("[rodata] battle conf 跳過套用：" +
+                  "conf/import 差分優先\n");
+        } else {
+            conf_path = conf_files[sizeof(conf_files) - 1];
+            int applied = load_object("/adm/battle_config")
+                ->set_import_values(conf_cache,
+                    "rodata conf（" + sizeof(conf_files) + " 檔）");
+            write("[rodata] battle conf 套用 " + applied +
+                  " 項（原始層唯讀）\n");
+        }
+    }
+    n += apply_npc(resource_d);
     return n;
 }

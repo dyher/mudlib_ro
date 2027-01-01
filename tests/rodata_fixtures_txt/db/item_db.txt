@@ -1,0 +1,2 @@
+// rodata fixture：txt-only 舊樹（假資料）
+999006,Rodata_Txt_Item,Txt Item,3,222,111,10,0,0,0,0

@@ -1,0 +1,5 @@
+prontera,48,58,4	script	掃描NPC	105,{
+	mes "[掃描NPC]";
+	close;
+	end;
+}
