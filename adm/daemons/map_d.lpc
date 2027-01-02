@@ -25,6 +25,10 @@ mapping mobs;      // entity_id -> ([ "ob":, "map":, "home_x":, "home_y":,
 mapping ground;    // ground_id -> ([ "ob":, "map":, "owner":, "protect_until": ])
 mapping map_files; // 地圖名 -> 文字格網路徑（d/ 區域）
 mapping map_spawn; // 地圖名 -> ({ x, y }) 備援入口點
+mapping map_dims;  // 地圖名 -> ({ w, h }) 真 client 地圖尺寸（v16）
+mapping npc_entities; // NAID -> ([ "name","map","x","y","dir","sprite","kind" ])
+                      // 商店 900001+序、script 910001+序、warp 特效
+                      // 920001+序（v17 掛進空間索引才看得到）
 int view_radius;
 int combat_seed;
 int drop_seed;     // 決定性掉落擲骰（可測試）
@@ -118,6 +122,7 @@ mapping ro_pet_egg_of;   // conn -> ({ ([index/aegis]) })（ro
 void create() {
     players = ([]);
     conn_of = ([]);
+    npc_entities = ([]);
     mobs = ([]);
     ground = ([]);
     next_ground_id = 3001;
@@ -142,20 +147,48 @@ void create() {
         "gefg_cas01": "/d/gefg_cas01/gefg_cas01.txt",
         "lasagna": "/d/lasagna/lasagna.txt",
     ]);
+    // v16 座標系對齊：格網尺寸改真 client 地圖尺寸
+    // （prontera 312x392 等，尺寸為地圖事實），不再是
+    // 100x100 合成格。舊形狀下 client 點真地圖座標
+    // 超出 100 或落在合成牆上被拒（部分區域點了沒
+    // 動作），合成 warp 在真地圖內部（50,8 等）連續
+    // 點擊即跳圖，跳到 dest 後位置落在真 gat 阻擋格
+    // 附近鼠標顯示不可移動。格內暫為開放地（邊框
+    // 阻擋）：真 gat 可行走格待開服者自備 GRF 匯入，
+    // client 本身以 gat 擋點擊，server 不假裝已對齊
+    // 逐格阻擋。城鎮 NPC 群與生成點維持 50,50 附近
+    // （真地圖可行走區），warp 觸發/目的地與原野
+    // 入口點依真尺寸縮放至地圖邊緣。
+    map_dims = ([
+        "prontera": ({ 312, 392 }),
+        "prt_fild08": ({ 400, 400 }),
+        "prt_fild00": ({ 400, 400 }),
+        "prt_fild01": ({ 400, 400 }),
+        "prt_fild05": ({ 400, 400 }),
+        "prt_fild06": ({ 380, 340 }),
+        "prt_maze01": ({ 200, 200 }),
+        "izlude": ({ 268, 300 }),
+        "prt_fild07": ({ 400, 400 }),
+        "geffen": ({ 240, 240 }),
+        "gef_fild00": ({ 400, 400 }),
+        "prtg_cas01": ({ 220, 220 }),
+        "gefg_cas01": ({ 220, 220 }),
+        "lasagna": ({ 400, 400 }),
+    ]);
     map_spawn = ([
         "prontera": ({ 50, 50 }),
-        "prt_fild08": ({ 50, 90 }),
-        "prt_fild00": ({ 90, 50 }),
-        "prt_fild01": ({ 50, 10 }),
-        "prt_fild05": ({ 50, 10 }),
-        "prt_fild06": ({ 10, 50 }),
-        "prt_maze01": ({ 50, 10 }),
+        "prt_fild08": ({ 200, 360 }),
+        "prt_fild00": ({ 360, 200 }),
+        "prt_fild01": ({ 200, 40 }),
+        "prt_fild05": ({ 200, 40 }),
+        "prt_fild06": ({ 38, 170 }),
+        "prt_maze01": ({ 100, 20 }),
         "izlude": ({ 50, 50 }),
-        "prt_fild07": ({ 12, 50 }),
+        "prt_fild07": ({ 48, 200 }),
         "geffen": ({ 50, 50 }),
-        "gef_fild00": ({ 88, 50 }),
-        "prtg_cas01": ({ 50, 92 }),
-        "gefg_cas01": ({ 50, 92 }),
+        "gef_fild00": ({ 352, 200 }),
+        "prtg_cas01": ({ 110, 202 }),
+        "gefg_cas01": ({ 110, 202 }),
         "lasagna": ({ 50, 50 }),
     ]);
     view_radius = 14;
@@ -242,9 +275,29 @@ int query_map_port() { return own_map_port; }
 // （no_npc 定義旗標）；warp 不複製。
 // 成功回傳 1。Node 分片：instance 地圖只活在
 // 建立它的 process 上（適用 map_loaded 子集規則）。
+
+// v16：真尺寸開放格（邊框 # 阻擋、內部可走）。
+// d/<map>/*.txt 的 100x100 合成格只作 demo 備援，
+// 已知地圖一律以 map_dims 真尺寸產生，避免 client
+// 真座標超出 server 格被拒。逐格 gat 阻擋未對齊
+// （待自備 GRF 匯入），不假裝。
+string map_grid_text(string map) {
+    mixed *dims = map_dims[map];
+    if (!dims) return read_file(map_files[map]);
+    int w = dims[0], h = dims[1], i;
+    string border = "", mid = "#", out = "";
+    for (i = 0; i < w; i++) border += "#";
+    for (i = 0; i < w - 2; i++) mid += ".";
+    mid += "#";
+    out = border + "\n";
+    for (i = 0; i < h - 2; i++) out += mid + "\n";
+    out += border + "\n";
+    return out;
+}
+
 int register_instance_map(string name, string template) {
     if (!name || map_files[name] || !map_files[template]) return 0;
-    string data = read_file(map_files[template]);
+    string data = map_grid_text(template);
     if (!data) return 0;
     map_files[name] = map_files[template];
     map_spawn[name] = map_spawn[template];
@@ -316,6 +369,52 @@ void mob_behavior(mapping m, int entity_id) {
     ]));
 }
 
+// v17：NPC/商店/warp 特效掛進空間索引。舊形狀只有
+// 玩家/怪/地面/寵物是實體，NPC 只在 npc_d 表裡，
+// client 進圖 AOI 掃不到 -> 地圖上沒有 NPC 可點。
+// NAID 沿用既有合成規則（商店 900001+序、script
+// 910001+序，on_ro_contact_npc 以此對映），warp
+// 傳送點特效 920001+序、sprite 45（RO warp portal
+// 形狀），kind=5 不被怪 AI 當目標（target_kind=1）。
+void spawn_npc_entities(string map, object npc_d) {
+    mixed *shops = npc_d->query_shops();
+    for (int i = 0; i < sizeof(shops); i++) {
+        mapping rec = shops[i];
+        if (rec["map"] != map) continue;
+        int id = 900001 + i;
+        npc_entities[id] = ([ "name": rec["name"], "map": map,
+            "x": rec["x"], "y": rec["y"], "dir": 4,
+            "sprite": rec["sprite"] ? rec["sprite"] : 83,
+            "kind": "shop" ]);
+        mmorpg_entity_add(map, id, rec["x"], rec["y"], 5);
+    }
+    for (int i = 0; i < npc_d->query_script_count(); i++) {
+        mapping rec = npc_d->query_script_at(i);
+        if (!rec || rec["map"] != map || rec["is_function"] ||
+            rec["disabled"] || rec["cloaked"] || !rec["sprite"])
+            continue;
+        int id = 910001 + i;
+        npc_entities[id] = ([ "name": rec["name"], "map": map,
+            "x": rec["x"], "y": rec["y"], "dir": rec["dir"],
+            "sprite": rec["sprite"], "kind": "script" ]);
+        mmorpg_entity_add(map, id, rec["x"], rec["y"], 5);
+    }
+    mixed *all_warps = npc_d->query_warps(map);
+    // query_warps 只回本圖；序號以全表序為準需另算，
+    // 特效 id 只求不撞號，用本圖序 + map 名 hash 段。
+    for (int i = 0; i < sizeof(all_warps); i++) {
+        mapping rec = all_warps[i];
+        int id = 920001 + sizeof(npc_entities);
+        npc_entities[id] = ([ "name": rec["name"], "map": map,
+            "x": rec["x"], "y": rec["y"], "dir": 0,
+            "sprite": 45, "kind": "warp",
+            "warp_name": rec["name"] ]);
+        mmorpg_entity_add(map, id, rec["x"], rec["y"], 5);
+    }
+    write("[map] npc entities on " + map + ": total " +
+          sizeof(npc_entities) + "\n");
+}
+
 // 由 boot 呼叫一次（在 resource_d->load_all() 之後）：把每張地圖
 // 格網載入原生空間索引，並自 npc
 // spawn 表生成怪物，素質取自 mob_db。
@@ -325,7 +424,7 @@ void setup_world(mixed *maps) {
     object npc_d = load_object("/adm/daemons/npc_d");
     int next_entity = 2001;
     foreach (mixed map in query_maps()) {
-        string data = read_file(map_files[map]);
+        string data = map_grid_text(map);
         if (!data) {
             write("[map] " + map_files[map] + " missing\n");
             continue;
@@ -358,6 +457,7 @@ void setup_world(mixed *maps) {
                 next_entity++;
             }
         }
+        spawn_npc_entities(map, npc_d);
         spawn_woe_structures(map);
     }
     call_out("npc_tick", 0.5);
@@ -601,8 +701,10 @@ void broadcast_all_chat(string text) {
         else
             broadcast_core(conns, 0x008d,
                 ([ "entity_id": 0, "text": text ]));
+        // 無收件人不寫 log：定時公告在無人時不刷屏，
+        // 登入連線 log 才看得見（有送達才記）。
+        write("[announce] " + text + "\n");
     }
-    write("[announce] " + text + "\n");
 }
 
 // ro 城堡清單推送（0x0b27）：自家公會擁有的城堡
@@ -979,6 +1081,7 @@ void npc_tick() {
                     player_death(conn, p, 0);
                     continue;
                 }
+                if (ro_mode()) send_status(conn, p);
                 persist_player(p);
             }
             int healed = 0;
@@ -1075,7 +1178,7 @@ void ground_expire_event(string map, int ground_id, int x, int y) {
     map_delete(ground, ground_id);
     catch(destruct(g["ob"]));
     if (sizeof(viewers))
-        mmorpg_broadcast(viewers, 0x00a2,
+        broadcast_core(viewers, 0x00a2,
             ([ "ground_id": ground_id, "reason": 1 ]));
 }
 
@@ -1101,6 +1204,8 @@ string entity_name(int entity_id) {
             return pet_entities[owner]["name"];
     if (ground[entity_id]) return ground[entity_id]["ob"]->query_name();
     if (mobs[entity_id]) return mobs[entity_id]["ob"]->query_name();
+    if (npc_entities && npc_entities[entity_id])
+        return npc_entities[entity_id]["name"];
     int conn = conn_of[entity_id];
     if (conn && players[conn]) return players[conn]["name"];
     return "entity" + entity_id;
@@ -1120,11 +1225,16 @@ int ro_mode() {
     return packetver_d()->query_mode() == "ro";
 }
 
-// 現代 spawn object_type：0 玩家、1 NPC/怪、2 寵物。
+// 現代 spawn object_type（client Entity TYPE_*）：
+// 0 玩家、5 怪、6 NPC（含商店/script/warp 特效）、7 寵物。
+// v18 修：舊值 NPC/怪全送 1（TYPE_DISGUISED），client
+// EntityControl 無 TALK/ATTACK 圖標、點選不送接觸封包。
 int ro_object_type(int entity_id) {
-    if (pet_owner_of_entity(entity_id)) return 2;
+    if (npc_entities && npc_entities[entity_id]) return 6;
+    if (mobs[entity_id]) return 5;
+    if (pet_owner_of_entity(entity_id)) return 7;
     if (conn_of[entity_id] && players[conn_of[entity_id]]) return 0;
-    return 1;
+    return 5;
 }
 
 // SC -> spawn opt1/opt2/option 欄位（段B；RO 標準值
@@ -1153,6 +1263,18 @@ mapping sc_opt_fields(object ob) {
     return out;
 }
 
+// PC 在 client 的 GID 是 account_id（Session.Entity.GID=AID），
+// 不是 char_id。v23 攻擊無動作/無傷害：0x008a attacker_id 送
+// char_id，client EntityManager.get 查無攻擊者整包丟棄，怪照
+// 死（vanish target 是怪 id）。spawn/vanish/move/act/chat 的
+// PC entity 一律經此對映；怪/NPC/地面原值。
+int ro_gid(int entity_id) {
+    int c = conn_of[entity_id];
+    mapping prec = c ? players[c] : 0;
+    if (prec && prec["account_id"]) return prec["account_id"];
+    return entity_id;
+}
+
 // spawn 欄位（依 packetver 門檻選經典 0x0078 或現代
 // 0x09ff/0x09fd/0x09fe；f["spawn_kind"] 可指定 stand/new/
 // move，預設 stand）。回 ({ cmd, fields })。
@@ -1168,7 +1290,7 @@ mixed *ro_spawn_packet(mapping f, int cls) {
     mapping opt = sc_opt_fields(sc_ob);
     if (cmd == 0x0078)
         return ({ cmd, ([
-            "entity_id": entity_id, "speed": 150,
+            "entity_id": ro_gid(entity_id), "speed": 150,
             "opt1": opt["opt1"], "opt2": opt["opt2"],
             "option": opt["option"],
             "class": cls,
@@ -1205,7 +1327,7 @@ mixed *ro_spawn_packet(mapping f, int cls) {
     }
     mapping out = ([
         "object_type": ro_object_type(entity_id),
-        "entity_id": entity_id, "account_id": account_id,
+        "entity_id": ro_gid(entity_id), "account_id": account_id,
         "speed": 150, "opt1": opt["opt1"], "opt2": opt["opt2"],
         "option": opt["option"],
         "class": cls, "hair": 1, "weapon": 0,
@@ -1213,16 +1335,38 @@ mixed *ro_spawn_packet(mapping f, int cls) {
         "head_mid": 0, "hair_color": 0, "clothes_color": 0,
         "head_dir": 0, "robe": 0, "guild_id": 0, "emblem": 0,
         "manner": 0, "virtue": 0, "karma": 0, "sex": 1,
-        "xsize": 5, "ysize": 5, "level": level, "font": 0,
+        "xsize": 5, "ysize": 5, "state": 0,
+        "level": level, "font": 0,
         "max_hp": max_hp, "hp": hp, "boss": boss, "body": 0,
+        "name": f["name"] ? f["name"] : "",
     ]);
     if (kind == "move") {
-        out["tick"] = time();
+        out["tick"] = ro_tick_ms();
         out["move"] = ([ "x": f["x"], "y": f["y"],
                          "dx": f["x"], "dy": f["y"] ]);
     } else
         out["pos"] = ([ "x": f["x"], "y": f["y"], "dir": dir ]);
     return ({ cmd, out });
+}
+
+// ro tick 毫秒形狀：client 以毫秒解讀 moveStartTime 並
+// syncServerTime；舊版送 time() 秒，walkTo 時間軸全錯。
+int ro_tick_ms() { return time_ns() / 1000000; }
+
+// 自己移動 ack：ro 走 ZC_NOTIFY_PLAYERMOVE 0x0087（src->dst），
+// demo 走既有 0x0086 形狀。拒絕移動時 src=dst=現位置停住。
+void send_self_move(int conn, int char_id,
+                    int sx, int sy, int dx, int dy) {
+    if (ro_mode())
+        mmorpg_conn_send(conn, 0x0087, ([
+            "tick": ro_tick_ms(),
+            "move": ([ "x": sx, "y": sy, "dx": dx, "dy": dy ]),
+        ]));
+    else
+        send_core(conn, 0x0086, ([
+            "entity_id": char_id, "x": dx, "y": dy,
+            "sx": sx, "sy": sy,
+        ]));
 }
 
 // 回 ({ cmd, fields }) 或 0（ro 模式不送）。
@@ -1255,28 +1399,31 @@ mixed *ro_translate(int cmd, mapping f) {
         }
         return ro_spawn_packet(f, cls);
     case 0x0080:  // 消失 -> ZC_NOTIFY_VANISH
-        return ({ 0x0080, ([ "entity_id": f["entity_id"],
+        return ({ 0x0080, ([ "entity_id": ro_gid(f["entity_id"]),
                               "reason": f["reason"] ]) });
     case 0x00b3:  // 死亡 -> vanish type 1
-        return ({ 0x0080, ([ "entity_id": f["entity_id"],
+        return ({ 0x0080, ([ "entity_id": ro_gid(f["entity_id"]),
                               "reason": 1 ]) });
-    case 0x0086:  // move -> ZC_NOTIFY_MOVE（src 以 dst 代，骨架）
+    case 0x0086:  // move -> ZC_NOTIFY_MOVE（真 src->dst，毫秒 tick）
         return ({ 0x0086, ([
-            "entity_id": f["entity_id"],
-            "move": ([ "x": f["x"], "y": f["y"],
+            "entity_id": ro_gid(f["entity_id"]),
+            "move": ([ "x": member_array("sx", keys(f)) >= 0
+                           ? f["sx"] : f["x"],
+                       "y": member_array("sy", keys(f)) >= 0
+                           ? f["sy"] : f["y"],
                        "dx": f["x"], "dy": f["y"] ]),
-            "tick": time(),
+            "tick": ro_tick_ms(),
         ]) });
     case 0x008a:  // 戰鬥 -> ZC_NOTIFY_ACT
         return ({ 0x008a, ([
-            "attacker_id": f["attacker_id"],
-            "target_id": f["target_id"], "tick": time(),
+            "attacker_id": ro_gid(f["attacker_id"]),
+            "target_id": ro_gid(f["target_id"]), "tick": ro_tick_ms(),
             "src_speed": 500, "dst_speed": 500,
             "damage": f["damage"], "div": 1,
-            "type": f["dead"] ? 8 : 0, "damage2": 0,
+            "type": 0, "damage2": 0,
         ]) });
     case 0x008d:  // chat（text 已含 "名字 : 訊息" 或公告）
-        return ({ 0x008d, ([ "entity_id": f["entity_id"],
+        return ({ 0x008d, ([ "entity_id": ro_gid(f["entity_id"]),
                               "text": f["text"] ]) });
     case 0x00a1:  // 地面生成 -> ZC_ITEM_ENTRY
         return ({ 0x009d, ([
@@ -1324,7 +1471,12 @@ void send_spawn(int conn, string map, int entity_id) {
         return;
     }
     int cls = 1002;
-    if (mobs[entity_id]) cls = mobs[entity_id]["ob"]->query_mob_id();
+    int ndir = 0;
+    if (npc_entities && npc_entities[entity_id]) {
+        cls = npc_entities[entity_id]["sprite"];
+        ndir = npc_entities[entity_id]["dir"];
+    }
+    else if (mobs[entity_id]) cls = mobs[entity_id]["ob"]->query_mob_id();
     else if (conn_of[entity_id] && players[conn_of[entity_id]]) {
         int tcls = player_sc_gate(players[conn_of[entity_id]])
             ["transform_class"];
@@ -1342,8 +1494,40 @@ void send_spawn(int conn, string map, int entity_id) {
     }
     send_core(conn, 0x0078, ([
         "entity_id": entity_id, "x": pos[0], "y": pos[1],
-        "name": entity_name(entity_id), "class": cls,
+        "name": entity_name(entity_id), "class": cls, "dir": ndir,
     ]));
+    // v19 warp 光圈：sprite 45 只有圖標，地面光圈走
+    // ZC_SKILL_ENTRY job=128 UNT_WARPPORTAL（EF_PORTAL2）
+    if (ro_mode() && npc_entities && npc_entities[entity_id] &&
+        npc_entities[entity_id]["kind"] == "warp")
+        mmorpg_conn_send(conn, 0x011f, ([
+            "entity_id": entity_id, "creator_id": entity_id,
+            "x": pos[0], "y": pos[1], "job": 128, "visible": 1,
+        ]));
+}
+
+// v17 AOI 差異更新：舊形狀只在進圖/warp 送 spawn，
+// 走進 NPC/怪區不會補、走遠不消失。移動後比對
+// view_radius 內實體，新進視野送 spawn、離開送 vanish。
+void refresh_aoi(int conn, mapping p) {
+    if (!p || p["dead"]) return;
+    mapping seen = p["aoi_seen"] ? p["aoi_seen"] : ([]);
+    mapping now = ([]);
+    foreach (mixed other in mmorpg_aoi(p["map"], p["char_id"],
+                                       view_radius)) {
+        now[other] = 1;
+        if (!seen[other]) send_spawn(conn, p["map"], other);
+    }
+    foreach (mixed other in keys(seen))
+        if (!now[other] && other != p["char_id"]) {
+            send_core(conn, 0x0080, ([ "entity_id": other,
+                                       "reason": 0 ]));
+            if (ro_mode() && npc_entities && npc_entities[other] &&
+                npc_entities[other]["kind"] == "warp")
+                mmorpg_conn_send(conn, 0x0120,
+                    ([ "entity_id": other ]));
+        }
+    p["aoi_seen"] = now;
 }
 
 void send_ground_spawn(int conn, string map, int ground_id) {
@@ -1390,15 +1574,32 @@ void broadcast_aoi_others(string map, int entity_id, int cmd,
     broadcast_core(aoi_conns(map, entity_id, 0), cmd, fields);
 }
 
+// 玩家自身 spawn 廣播：ro client 的自己由選角資料 +
+// ZC_ACCEPT_ENTER2 建（Session.Entity），再收到同 GID 的
+// spawn 會 entity.set 覆寫位置/狀態（v15 前欄位還錯位），
+// 故 ro 模式不送自己；demo www client 靠 self spawn 呈現
+// 自己，維持含自己。
+void broadcast_self_spawn(string map, int char_id, int x, int y,
+                          string name) {
+    mapping fields = ([ "entity_id": char_id, "x": x, "y": y,
+                        "name": name ]);
+    if (ro_mode())
+        broadcast_aoi_others(map, char_id, 0x0078, fields);
+    else
+        broadcast_aoi(map, char_id, 0x0078, fields);
+}
+
 // 給地圖上每位玩家的聊天封包（npc announce/npctalk 事件）。
 void broadcast_map_chat(string map, string text) {
     mixed *conns = ({});
     foreach (mixed conn in keys(players))
         if (players[conn]["map"] == map) conns += ({ conn });
-    if (sizeof(conns))
+    if (sizeof(conns)) {
         broadcast_core(conns, 0x008d,
             ([ "entity_id": 0, "text": text ]));
-    write("[map] announce " + map + ": " + text + "\n");
+        // 無收件人不寫 log（同 broadcast_all_chat 降噪）
+        write("[map] announce " + map + ": " + text + "\n");
+    }
 }
 
 // ---- script_d 查詢/操作介面（npc 指令結算）--------------------------
@@ -1442,11 +1643,12 @@ int announce_area(string map, int x1, int y1, int x2, int y2,
         if (pos[0] >= x1 && pos[0] <= x2 &&
             pos[1] >= y1 && pos[1] <= y2) conns += ({ conn });
     }
-    if (sizeof(conns))
+    if (sizeof(conns)) {
         broadcast_core(conns, 0x008d,
             ([ "entity_id": 0, "text": text ]));
-    write("[map] areaannounce " + map + " " + x1 + "," + y1 + "-" +
-          x2 + "," + y2 + ": " + text + "\n");
+        write("[map] areaannounce " + map + " " + x1 + "," + y1 + "-" +
+              x2 + "," + y2 + ": " + text + "\n");
+    }
     return sizeof(conns);
 }
 
@@ -1996,6 +2198,8 @@ void player_death(int conn, mapping p, int killer_id) {
         "exp_loss": exp_loss, "respawn_map": respawn_map,
         "x": rx, "y": ry,
     ]));
+    // 自己 HP 歸 0 同步（血條/狀態與死亡選單一致）
+    if (ro_mode() && conn > 0) send_status(conn, p);
     mmorpg_entity_remove(map, char_id);
     remove_pet_entity(char_id, 1);
     mapping fields = p["ob"]->save_fields();
@@ -2012,13 +2216,23 @@ void player_death(int conn, mapping p, int killer_id) {
 void send_respawn_result(int conn, mapping p, int ok, int code,
                          string map, int x, int y) {
     if (ro_mode()) {
-        // ZC_RESTART_ACK（type 0 重生）+ 成功時傳送結果與
-        // 狀態參數；拒絕只回 ack（client 停在死亡畫面）。
-        mmorpg_conn_send(conn, 0x00b3, ([ "type": 0 ]));
         if (ok) {
+            // 成功不送 ZC_RESTART_ACK：client 解讀 type 0
+            // 為「等 10 秒」拒絕、type 1 為回選角，savepoint
+            // 重生在 rAthena 形狀只走復活+傳送。先送
+            // ZC_RESURRECTION 解除 DEAD 動作與死亡選單
+            // （須在傳送前：同圖傳送 EntityManager.free 後
+            // 實體查無，handler 直接 return），再傳送結果
+            // 與狀態參數。
+            mmorpg_conn_send(conn, 0x0148, ([
+                "entity_id": ro_gid(p["char_id"]), "type": 1 ]));
             mmorpg_conn_send(conn, 0x0091, ([
                 "map": map + ".gat", "x": x, "y": y ]));
             send_status(conn, p);
+        } else {
+            // 拒絕回 ZC_RESTART_ACK type 0（client 顯示
+            // 等待訊息、停在死亡畫面）。
+            mmorpg_conn_send(conn, 0x00b3, ([ "type": 0 ]));
         }
         return;
     }
@@ -2071,9 +2285,7 @@ void on_respawn(int conn, mapping packet) {
     // 生成廣播給 AOI（包含其自身，排最後）
     foreach (mixed other in mmorpg_aoi(map, p["char_id"], view_radius))
         send_spawn(conn, map, other);
-    broadcast_aoi(map, p["char_id"], 0x0078, ([
-        "entity_id": p["char_id"], "x": x, "y": y, "name": p["name"],
-    ]));
+    broadcast_self_spawn(map, p["char_id"], x, y, p["name"]);
     spawn_pet_entity(p);
     mapping fields = p["ob"]->save_fields();
     fields["map"] = map;
@@ -2102,6 +2314,22 @@ void on_disconnect(int conn, string reason) {
     map_delete(ro_pet_egg_of, conn);
     // 丟棄此連線任何暫停中的 NPC 對話 VM session
     load_object("/adm/daemons/script_d")->disconnect(conn);
+    // stale 連線守衛（v10）：同一角色已由新連線進圖
+    // （重新整理/重連）後，舊連線的 disconnect 才到。
+    // 若照常清理，會把新連線的實體自空間索引移除、
+    // conn_of 刪掉，之後移動 !pos 靜默無 ack（v9 實機
+    // send dest 無 0x87、本機重複進圖重現）。stale 只清
+    // 自己這條 conn 的紀錄，不碰實體/存檔/交易。
+    if (players[conn] &&
+        conn_of[players[conn]["char_id"]] != conn) {
+        write("[map] stale disconnect ignored " +
+              players[conn]["name"] + " conn=" + conn +
+              " current_conn=" +
+              conn_of[players[conn]["char_id"]] +
+              " (" + reason + ")\n");
+        map_delete(players, conn);
+        return;
+    }
     if (players[conn]) {
         load_object("/adm/daemons/social_d")
             ->close_storage(players[conn]["char_id"]);
@@ -2268,10 +2496,20 @@ void on_map_enter(int conn, mapping packet) {
         write("[map] " + ch["name"] +
               " entered with hp<=0, revived at full hp\n");
     }
+    // 同角色舊連線還在（重新整理/重連未斷乾淨）：先記下，
+    // 新連線註冊後踢掉舊的；舊 disconnect 走 stale 守衛，
+    // 不會誤刪新實體（v10）。
+    int old_conn = conn_of[char_id] ? conn_of[char_id] : 0;
     players[conn] = ([ "char_id": char_id, "name": ch["name"],
                        "account_id": f["account_id"],
                        "map": map, "ob": ob, "dead": 0, "conn": conn ]);
     conn_of[char_id] = conn;
+    if (old_conn && old_conn != conn) {
+        write("[map] duplicate enter " + ch["name"] +
+              " old_conn=" + old_conn + " new_conn=" + conn +
+              ", closing old\n");
+        catch(mmorpg_conn_close(old_conn, "superseded"));
+    }
     // 衍生裝備加成自 EquipScripts 重建
     // （僅 bonus），從不持久化；然後 hp/sp 對
     // 有效池還原
@@ -2328,11 +2566,12 @@ void on_map_enter(int conn, mapping packet) {
             "entity_id": 0,
             "text": "[郵件] 你有 " + unread + " 封未讀郵件" ]));
     // 生成視野內既有的一切，然後告訴觀看者我們來了
-    foreach (mixed other in mmorpg_aoi(map, char_id, view_radius))
+    players[conn]["aoi_seen"] = ([]);
+    foreach (mixed other in mmorpg_aoi(map, char_id, view_radius)) {
         send_spawn(conn, map, other);
-    broadcast_aoi(map, char_id, 0x0078, ([
-        "entity_id": char_id, "x": x, "y": y, "name": ch["name"],
-    ]));
+        players[conn]["aoi_seen"][other] = 1;
+    }
+    broadcast_self_spawn(map, char_id, x, y, ch["name"]);
     spawn_pet_entity(players[conn]);
     // ro 寵物同步：init 推送 + 資訊視窗 + 自動餵食狀態
     if (ro_mode()) send_ro_pet_sync(conn, players[conn]);
@@ -2403,12 +2642,14 @@ int do_warp(int conn, mapping p, mapping warp) {
         "map": dest, "x": warp["dest_x"], "y": warp["dest_y"], "ok": 1,
         "map_port": own_map_port, "token": "",
     ]));
-    foreach (mixed other in mmorpg_aoi(dest, char_id, view_radius))
+    p["warp_immune_until"] = time() + 3;
+    p["aoi_seen"] = ([]);
+    foreach (mixed other in mmorpg_aoi(dest, char_id, view_radius)) {
         send_spawn(conn, dest, other);
-    broadcast_aoi(dest, char_id, 0x0078, ([
-        "entity_id": char_id, "x": warp["dest_x"], "y": warp["dest_y"],
-        "name": p["name"],
-    ]));
+        p["aoi_seen"][other] = 1;
+    }
+    broadcast_self_spawn(dest, char_id, warp["dest_x"],
+                         warp["dest_y"], p["name"]);
     spawn_pet_entity(p);
     send_ro_map_property(conn, dest);
     load_object("/adm/daemons/script_d")->check_touch(conn, p);
@@ -2483,44 +2724,235 @@ void on_warp_use(int conn, mapping packet) {
     do_warp(conn, p, warp);
 }
 
+// v22 走路插值：舊形狀 server 瞬移終點，client 還在
+// 沿路徑動畫走；連續點擊時新 ack 的 src=前一終點，
+// 遠在畫面位置前方，角色暴衝跳過去（頓一下再暴衝）。
+// 照 rAthena 形狀 server 記路徑+起走 tick，位置以
+// speed 150ms/格（斜向 212）插值；新移動 src 取目前
+// 格，warp/AOI/check_touch 到達才觸發。
+int walk_step_ms(int x0, int y0, int x1, int y1) {
+    return (x0 != x1 && y0 != y1) ? 212 : 150;
+}
+int walk_path_ms(mixed *src, mixed *path) {
+    int ms = 0, px = src[0], py = src[1];
+    foreach (mixed cell in path) {
+        ms += walk_step_ms(px, py, cell[0], cell[1]);
+        px = cell[0]; py = cell[1];
+    }
+    return ms;
+}
+// 目前插值格；已到達回終點並清走路狀態。
+mixed *walk_current(mapping p, mixed *pos) {
+    mixed *path = p["walk_path"];
+    if (!path || !sizeof(path)) return pos;
+    int elapsed = ro_tick_ms() - p["walk_start_ms"];
+    mixed *src = p["walk_src"];
+    int px = src[0], py = src[1], acc = 0;
+    foreach (mixed cell in path) {
+        int step = walk_step_ms(px, py, cell[0], cell[1]);
+        acc += step;
+        // v23: 取最近格（過半步即算到下一格），舊形狀
+        // 無條件落後一格，連點改向時 src 比畫面位置
+        // 後退一格，偶爾頓一下再追上。
+        if (elapsed < acc - step / 2) return ({ px, py });
+        if (elapsed < acc) return ({ cell[0], cell[1] });
+        px = cell[0]; py = cell[1];
+    }
+    p["walk_path"] = 0;
+    return ({ px, py });
+}
+void walk_arrive(int conn, int token, mapping warp) {
+    mapping p = players[conn];
+    if (!p || p["walk_token"] != token) return;
+    mixed *path = p["walk_path"];
+    if (path && sizeof(path))
+        mmorpg_entity_move(p["map"], p["char_id"],
+            path[sizeof(path) - 1][0], path[sizeof(path) - 1][1]);
+    p["walk_path"] = 0;
+    if (warp) {
+        mixed derr = catch(do_warp(conn, p, warp));
+        if (derr)
+            write("[map] move warp error conn=" + conn +
+                  " err=" + derr + "\n");
+    } else {
+        catch(refresh_aoi(conn, p));
+        mixed serr = catch(load_object("/adm/daemons/script_d")
+            ->check_touch(conn, p));
+        if (serr)
+            write("[map] move check_touch error conn=" + conn +
+                  " err=" + serr + "\n");
+    }
+}
+// v23: 走路中同步空間索引到插值格並刷新 AOI。舊形狀
+// 索引停在起點、到達才 refresh，走遠路途中怪/NPC 不
+// 補 spawn（走過怪區也看不到怪），到達才一次冒出。
+void walk_aoi_tick(int conn, int token) {
+    mapping p = players[conn];
+    if (!p || p["walk_token"] != token || !p["walk_path"]) return;
+    mixed *pos = mmorpg_entity_pos(p["map"], p["char_id"]);
+    if (pos) {
+        pos = walk_current(p, pos);
+        mmorpg_entity_move(p["map"], p["char_id"], pos[0], pos[1]);
+    }
+    catch(refresh_aoi(conn, p));
+    if (p["walk_path"])
+        call_out("walk_aoi_tick", 0.8, conn, token);
+}
 void on_move(int conn, mapping packet) {
     mapping p = players[conn];
-    if (!p || p["dead"]) return;   // 死亡：不移動、無 ack
+    mapping f = packet["fields"];
+    // v10：每條拒絕路徑都 log 原因，不再靜默無 ack
+    // （v9 實機 send dest=55,51 無 0x87 無法判讀）。
+    if (!p) {
+        // v13：不再靜默無 ack。src=dst=dest 讓 client 停在
+        // 原地（duplicate enter/stale conn 時至少看得到 0x87，
+        // 判讀靠 log 的 reason=no_player）。
+        write("[map] move refused reason=no_player conn=" +
+              conn + " dest=" + f["x"] + "," + f["y"] + "\n");
+        send_self_move(conn, 0, f["x"], f["y"], f["x"], f["y"]);
+        return;
+    }
+    if (p["dead"]) {
+        mixed *cur = mmorpg_entity_pos(p["map"], p["char_id"]);
+        write("[map] move refused reason=dead " + p["name"] +
+              " conn=" + conn + " dest=" + f["x"] + "," +
+              f["y"] + " on " + p["map"] + "\n");
+        if (cur)
+            send_self_move(conn, p["char_id"],
+                           cur[0], cur[1], cur[0], cur[1]);
+        else
+            send_self_move(conn, p["char_id"],
+                           f["x"], f["y"], f["x"], f["y"]);
+        return;
+    }
     // SC 硬控/定身/混亂：不可移動，回現位置 ack（段B 閘門）
     if (player_sc_gate(p)["no_move"]) {
         mixed *cur = mmorpg_entity_pos(p["map"], p["char_id"]);
+        write("[map] move refused reason=sc_no_move " +
+              p["name"] + " dest=" + f["x"] + "," + f["y"] +
+              " on " + p["map"] + "\n");
         if (cur)
-            send_core(conn, 0x0086, ([
-                "entity_id": p["char_id"],
-                "x": cur[0], "y": cur[1],
-            ]));
+            send_self_move(conn, p["char_id"],
+                           cur[0], cur[1], cur[0], cur[1]);
         return;
     }
-    mapping f = packet["fields"];
     int char_id = p["char_id"];
     string map = p["map"];
     mixed *pos = mmorpg_entity_pos(map, char_id);
-    if (!pos) return;
-    // 原生 A* 決定可達性；被擋/不可達保持位置
-    if (mmorpg_map_blocked(map, f["x"], f["y"]) ||
-        !mmorpg_path(map, pos[0], pos[1], f["x"], f["y"], 1)) {
-        send_core(conn, 0x0086, ([
-            "entity_id": char_id, "x": pos[0], "y": pos[1],
-        ]));
+    if (!pos) {
+        // 實體不在空間索引（stale disconnect 誤刪的舊傷、
+        // 或其他移除路徑）：自癒重掛回生成點再走本次
+        // 移動，不讓玩家永久卡死無 ack。
+        mixed *spawn = map_spawn[map] ? map_spawn[map]
+                                       : ({ 50, 50 });
+        write("[map] move refused reason=no_entity " +
+              p["name"] + " conn=" + conn + " dest=" +
+              f["x"] + "," + f["y"] + " on " + map +
+              " readded_at=" + spawn[0] + "," + spawn[1] +
+              "\n");
+        mmorpg_entity_add(map, char_id, spawn[0], spawn[1], 1);
+        conn_of[char_id] = conn;
+        pos = mmorpg_entity_pos(map, char_id);
+        if (!pos) {
+            send_self_move(conn, char_id, f["x"], f["y"],
+                           f["x"], f["y"]);
+            return;
+        }
+    }
+    // v22：src 取走路插值目前格並同步空間索引，
+    // 不用前一終點（暴衝根因）。
+    pos = walk_current(p, pos);
+    mmorpg_entity_move(map, char_id, pos[0], pos[1]);
+    // 原生 A* 決定可達性；被擋/不可達保持位置。
+    // v16 起格網為真地圖尺寸，client 真座標不再超出
+    // 範圍；被拒只剩邊框格/不可達，log 印座標判讀。
+    int blocked = mmorpg_map_blocked(map, f["x"], f["y"]);
+    mixed *path = blocked ? 0
+        : mmorpg_path(map, pos[0], pos[1], f["x"], f["y"], 1);
+    if (blocked || !path) {
+        write("[map] move refused reason=" +
+              (blocked ? "blocked" : "no_path") + " " +
+              p["name"] + " " + pos[0] + "," + pos[1] +
+              " -> " + f["x"] + "," + f["y"] + " on " + map +
+              "\n");
+        send_self_move(conn, char_id, pos[0], pos[1],
+                       pos[0], pos[1]);
         return;
     }
-    mmorpg_entity_move(map, char_id, f["x"], f["y"]);
-    load_object("/adm/daemons/account_d")->update_char(char_id,
-        ([ "map": map, "x": f["x"], "y": f["y"] ]));
-    broadcast_aoi(map, char_id, 0x0086, ([
-        "entity_id": char_id, "x": f["x"], "y": f["y"],
+    // v17 warp 路徑觸發：舊形狀只查移動終點，點過
+    // warp 區走到對面不觸發（原野回城 warp span 只有
+    // 2 格，走不回去）。改掃 A* 路徑每一格，第一格
+    // 踏入 warp 區即以該格為本次終點並傳送。
+    mapping path_warp;
+    int dest_x = f["x"], dest_y = f["y"];
+    object npc_d_w = load_object("/adm/daemons/npc_d");
+    int path_cut = sizeof(path);
+    for (int i = 0; i < sizeof(path); i++) {
+        if (p["warp_immune_until"] && time() < p["warp_immune_until"])
+            break;
+        mapping w = npc_d_w->warp_at(map, path[i][0], path[i][1]);
+        if (w) {
+            path_warp = w;
+            dest_x = path[i][0]; dest_y = path[i][1];
+            path_cut = i + 1;
+            break;
+        }
+    }
+    // v22：不瞬移終點，記走路狀態；空間索引停在目前格，
+    // 到達（walk_arrive）才同步終點/warp/AOI。
+    mixed *walk_path = path[0..path_cut - 1];
+    p["walk_path"] = walk_path;
+    p["walk_src"] = ({ pos[0], pos[1] });
+    p["walk_start_ms"] = ro_tick_ms();
+    p["walk_token"] = (p["walk_token"] ? p["walk_token"] : 0) + 1;
+    int walk_ms = walk_path_ms(pos, walk_path);
+    // v13：ack 先送、persist 後做。舊順序 persist（update_char
+    // 落盤）排在 ack 前，落盤在 PocketNT 若拋錯（路徑/權限/
+    // 檔案鎖），CallFunctionSafe 吞例外，0x87 永遠不送，
+    // 形狀與 v12 實機吻合（連線活著、怪 0x86 持續、自己不動）。
+    // 自己走 0x0087，他人走 0x0086（真 src->dst）
+    send_self_move(conn, char_id, pos[0], pos[1],
+                   dest_x, dest_y);
+    broadcast_aoi_others(map, char_id, 0x0086, ([
+        "entity_id": char_id, "x": dest_x, "y": dest_y,
+        "sx": pos[0], "sy": pos[1],
     ]));
-    // 踏入 warp 觸發區域即傳送玩家
-    mapping warp = load_object("/adm/daemons/npc_d")
-        ->warp_at(map, f["x"], f["y"]);
-    if (warp) do_warp(conn, p, warp);
-    else load_object("/adm/daemons/script_d")
-        ->check_touch(conn, p);
+    // v21: 位置落盤節流 5 秒。舊形狀每步移動都
+    // update_char -> save_object 全量 + journal 全帳號
+    // append（snapshot_every=64 還定期全量 snapshot），
+    // PocketNT 模擬 FS 上是頓挫/爆衝主嫌疑。warp 與
+    // disconnect 本來就強制 persist，不丟位置。
+    mixed perr = 0;
+    if (time() - (p["last_move_persist"] ? p["last_move_persist"] : 0) >= 5) {
+        p["last_move_persist"] = time();
+        perr = catch(load_object("/adm/daemons/account_d")
+            ->update_char(char_id,
+                ([ "map": map, "x": dest_x, "y": dest_y ])));
+    }
+    if (perr)
+        write("[map] move persist error " + p["name"] +
+              " conn=" + conn + " dest=" + f["x"] + "," +
+              f["y"] + " err=" + perr + "\n");
+    // 踏入 warp 觸發區域即傳送玩家；warp/check_touch 拋錯
+    // 不能吃掉已送的 ack，只 log（v13）。
+    mapping warp = path_warp;
+    mixed werr = 0;
+    if (werr)
+        write("[map] move warp_at error conn=" + conn +
+              " err=" + werr + "\n");
+    else {
+        // v22：到達才 warp/refresh/check_touch；中途改點
+        // 別處 walk_token 遞增，舊到達自動失效。
+        if (walk_ms <= 0)
+            walk_arrive(conn, p["walk_token"], warp);
+        else {
+            call_out("walk_arrive", walk_ms / 1000.0,
+                     conn, p["walk_token"], warp);
+            if (walk_ms > 800)
+                call_out("walk_aoi_tick", 0.8,
+                         conn, p["walk_token"]);
+        }
+    }
 }
 
 // 在 [0,10000) 的決定性掉落擲骰：rAthena Rates 為每 10000。
@@ -2560,7 +2992,7 @@ void spawn_ground_drop(string map, int x, int y, string aegis,
     // 只編碼一次的 mmorpg_broadcast，而非逐觀看者傳送
     mixed *conns = aoi_conns(map, ground_id, 0);
     if (sizeof(conns))
-        mmorpg_broadcast(conns, 0x00a1, ([
+        broadcast_core(conns, 0x00a1, ([
             "ground_id": ground_id,
             "item_id": ob->query_item_id(),
             "count": ob->query_amount(),
@@ -2593,7 +3025,7 @@ mixed *remove_ground_drop(int ground_id, int reason, int quiet) {
     map_delete(ground, ground_id);
     catch(destruct(g["ob"]));
     if (!quiet && sizeof(viewers))
-        mmorpg_broadcast(viewers, 0x00a2,
+        broadcast_core(viewers, 0x00a2,
             ([ "ground_id": ground_id, "reason": reason ]));
     return viewers;
 }
@@ -2720,11 +3152,11 @@ void send_exp_reward(int conn, mapping p, int base_exp, int job_exp,
     if (ro_mode()) {
         if (base_exp > 0)
             mmorpg_conn_send(conn, 0x07f6, ([
-                "char_id": p["char_id"], "amount": base_exp,
+                "char_id": p["account_id"] ? p["account_id"] : p["char_id"], "amount": base_exp,
                 "type": 1, "quest": 0 ]));
         if (job_exp > 0)
             mmorpg_conn_send(conn, 0x07f6, ([
-                "char_id": p["char_id"], "amount": job_exp,
+                "char_id": p["account_id"] ? p["account_id"] : p["char_id"], "amount": job_exp,
                 "type": 2, "quest": 0 ]));
         if (item_id)
             send_pickup_result(conn, p, 0, 0, item_id,
@@ -3028,7 +3460,7 @@ void on_pvp_attack(int conn, mapping p, int target_id) {
     write("[woe] pvp " + p["name"] + " hits " + tp["name"] +
           " dmg=" + dmg + " hp=" + hp + "\n");
     if (hp <= 0) player_death(tconn, tp, p["char_id"]);
-    else persist_player(tp);
+    else { if (ro_mode()) send_status(tconn, tp); persist_player(tp); }
 }
 
 // 寵物受擊通知主人：優先用 pet_d pet_hurt 回傳的通知
@@ -3103,6 +3535,45 @@ void on_pet_attack(int conn, mapping p, int target_id, int owner) {
     }
 }
 
+void attack_retry(int conn, int target_id) {
+    if (!players[conn]) return;
+    on_attack(conn, ([ "fields": ([ "target_id": target_id,
+                                    "action": 7, "auto": 1 ]) ]));
+}
+
+// v26 持續攻擊（action=7，roBrowser 點怪固定送 7）：
+// rAthena 形狀點一次持續打到目標死/移動/死亡/換圖。
+// 間隔 = ASPD 換算 (200-ASPD)*20ms（formula_d），
+// 下限 140ms（ASPD 193 上限形狀）。
+int auto_attack_delay_ms(mapping p) {
+    int aspd = load_object("/adm/daemons/job_d")->aspd(
+        p["ob"]->query_job(), p["ob"]->query_stat("agi"),
+        p["ob"]->query_stat("dex"));
+    int ms = formula_d()->aspd_delay_ms(aspd);
+    if (ms < 140) ms = 140;
+    if (ms > 2000) ms = 2000;
+    return ms;
+}
+void auto_attack_tick(int conn, int target_id, int token) {
+    mapping p = players[conn];
+    if (!p || p["dead"] || p["auto_target"] != target_id ||
+        p["auto_token"] != token) return;
+    on_attack(conn, ([ "fields": ([ "target_id": target_id,
+                                    "action": 7, "auto": 1 ]) ]));
+}
+void schedule_auto_attack(int conn, mapping p, int target_id) {
+    if (!p || p["auto_target"] != target_id) return;
+    mapping m = mobs[target_id];
+    if (!m || m["map"] != p["map"] ||
+        !m["ob"]->query_alive()) {
+        p["auto_target"] = 0;
+        return;
+    }
+    call_out("auto_attack_tick",
+             auto_attack_delay_ms(p) / 1000.0,
+             conn, target_id, p["auto_token"]);
+}
+
 void on_attack(int conn, mapping packet) {
     mapping p = players[conn];
     if (!p || p["dead"]) return;   // 死亡：不攻擊、無回應
@@ -3111,6 +3582,15 @@ void on_attack(int conn, mapping packet) {
     p["ob"]->remove_status("SC_HIDING");
     p["ob"]->remove_status("SC_INVISIBILITY");
     int target_id = packet["fields"]["target_id"];
+    if (packet["fields"]["action"] == 7 &&
+        !packet["fields"]["auto"]) {
+        p["auto_target"] = target_id;
+        p["auto_token"] = (p["auto_token"] ? p["auto_token"] : 0) + 1;
+    } else if (packet["fields"]["action"] != 7) {
+        p["auto_target"] = 0;
+    }
+    write("[map] attack " + p["name"] + " -> " + target_id +
+          " (" + entity_name(target_id) + ") on " + p["map"] + "\n");
     mapping m = mobs[target_id];
     if (!m) {
         int pet_owner = pet_owner_of_entity(target_id);
@@ -3123,7 +3603,18 @@ void on_attack(int conn, mapping packet) {
     mixed *pos = mmorpg_entity_pos(p["map"], p["char_id"]);
     mixed *tpos = mmorpg_entity_pos(m["map"], target_id);
     if (!pos || !tpos) return;
-    if (mmorpg_distance2(pos[0], pos[1], tpos[0], tpos[1]) > 25) return;
+    if (mmorpg_distance2(pos[0], pos[1], tpos[0], tpos[1]) > 25) {
+        // v19 距離外不靜默拒絕：走近目標旁再打（瘋兔在
+        // 原野遠處，點了沒反應就是這條）。client 未送
+        // ATTACK_RANGE 前不會自己走近。
+        int ax = tpos[0] + (pos[0] > tpos[0] ? 1 : -1);
+        int ay = tpos[1] + (pos[1] > tpos[1] ? 1 : -1);
+        write("[map] attack walk-to " + p["name"] + " -> " +
+              target_id + " via " + ax + "," + ay + "\n");
+        on_move(conn, ([ "fields": ([ "x": ax, "y": ay ]) ]));
+        call_out("attack_retry", 1, conn, target_id);
+        return;
+    }
     if (m["woe_castle"]) {
         // 城戰結構物：傷害 = 有效攻擊（骨架形狀，不擲命中/
         // 不反擊），歸屬結算在 woe_d
@@ -3196,6 +3687,7 @@ void on_attack(int conn, mapping packet) {
               m["ob"]->query_name() + " (hit rate " + rate + ")\n");
         add_aggro(target_id, m, p["char_id"], 1);
         mob_counter(conn, p, m, target_id);
+        schedule_auto_attack(conn, p, target_id);
         return;
     }
     // 攻擊池：裝備條件加成（種族/屬性/體型/階級 bonus）
@@ -3252,7 +3744,10 @@ void on_attack(int conn, mapping packet) {
         "damage": damage, "target_hp": hp_after,
         "dead": hp_after <= 0 ? 1 : 0,
     ]));
-    if (hp_after <= 0) { kill_mob(conn, p, target_id, m, tpos); return; }
+    if (hp_after <= 0) {
+        p["auto_target"] = 0;
+        kill_mob(conn, p, target_id, m, tpos); return;
+    }
     hit_procs(p, m, damage);
     // bDoubleRate + TF_DOUBLE 連續攻擊被動：機率追加
     // 一次同額傷害（雙擊）
@@ -3271,11 +3766,15 @@ void on_attack(int conn, mapping packet) {
         ]));
         write("[map] bDoubleRate double hit " + damage + " on " +
               m["ob"]->query_name() + "\n");
-        if (hp2 <= 0) { kill_mob(conn, p, target_id, m, tpos); return; }
+        if (hp2 <= 0) {
+            p["auto_target"] = 0;
+            kill_mob(conn, p, target_id, m, tpos); return;
+        }
     }
     add_aggro(target_id, m, p["char_id"], damage);
     mob_counter(conn, p, m, target_id);
     if (!p["dead"]) auto_spell_proc(conn, p, target_id);
+    schedule_auto_attack(conn, p, target_id);
 }
 
 // 普攻上的 bAutoSpell 裝備 proc：機率為每 1000
@@ -3534,6 +4033,9 @@ void mob_attack_player(int entity_id, mapping m, int conn, mapping p) {
         "dead": hp <= 0 ? 1 : 0,
     ]));
     if (hp <= 0) { player_death(conn, p, entity_id); return; }
+    // 受擊即時同步 HP（左上狀態/血條）：0x008a 只帶
+    // target_hp 給傷害數字，client 狀態欄吃 ZC_PAR_CHANGE
+    if (ro_mode() && dmg > 0) send_status(conn, p);
     if (dmg > 0) sc_break_on_damage(p["ob"]);
     persist_player(p);
     pet_skill_proc(p, "hurt", m);
@@ -4183,8 +4685,12 @@ void on_skill_learn(int conn, mapping packet) {
 
 void send_status(int conn, mapping p) {
     if (ro_mode()) {
-        // ZC_PAR_CHANGE x5：HP/MaxHP/SP/MaxSP/Zeny
-        // （var 5/6/7/8/20）
+        // ZC_PAR_CHANGE：Speed/HP/MaxHP/SP/MaxSP/Zeny
+        // （var 0/5/6/7/8/20）。Speed 單位 ms/格，client
+        // walk.speed 直接吃這個值（v15 補送，不靠預設值）。
+        mmorpg_conn_send(conn, 0x00b0, ([
+            "var_id": 0, "value": 150 ]));
+        mmorpg_conn_send(conn, 0x013a, ([ "range": 1 ]));
         mmorpg_conn_send(conn, 0x00b0, ([
             "var_id": 5, "value": p["ob"]->query_hp() ]));
         mmorpg_conn_send(conn, 0x00b0, ([
@@ -4479,7 +4985,7 @@ void send_cast_result(int conn, mapping p, int code, int skill_id,
             // ZC_NOTIFY_SKILL 技能命中
             mmorpg_conn_send(conn, 0x011a, ([
                 "skill_id": skill_id, "src_id": p["char_id"],
-                "dst_id": dst, "tick": time(),
+                "dst_id": dst, "tick": ro_tick_ms(),
                 "src_speed": 500, "dst_speed": 500,
                 "damage": amount, "level": level ? level : 1,
                 "div": 1, "type": 0 ]));
@@ -6999,22 +7505,64 @@ int on_atcommand(int conn, mapping p, string text) {
 // ---- ro 協定 handler（packetver_d ro_map）--------------------------
 void on_ro_move(int conn, mapping packet) {
     mapping pos = packet["fields"]["pos"];
+    // v13 診斷：入口無條件 log。實機判讀分界——有 [pkt] 無此行
+    // = handler 沒進來；有此行無 [map] move = on_move 內拒絕/
+    // 拋錯（拒絕路徑各有 reason log）。
+    // v21: 移動成功不逐筆 log（PocketNT console 寫入慢，
+    // 逐筆 log + [pkt] 是頓挫來源）；拒絕路徑仍 log。
+    if (!pos) return;
+    // 手動點地移動取消持續攻擊（rAthena 形狀：移動指令
+    // 清除 attack target）。attack walk-to 走 on_move 不經
+    // 此入口，不誤取消。
+    if (players[conn]) players[conn]["auto_target"] = 0;
     on_move(conn, ([ "fields": ([ "x": pos["x"], "y": pos["y"] ]) ]));
+}
+
+// CZ_CHANGE_DIRECTION2 0x0361：轉向無回覆，定義存在即可
+// （未定義 unknown=error 會斷線）。
+void on_ro_change_direction(int conn, mapping packet) {
 }
 
 void on_ro_load_end(int conn, mapping packet) {
     // 進圖 spawn 已在 on_map_enter 送出；load-end 重送背包/
     // 裝備清單（client 載入完成後以此為準同步 index）。
-    write("[map] ro load-end conn=" + conn + "\n");
+    write("[map] ro load-end conn=" + conn + " server=RO v28\n");
     if (players[conn]) {
+        // v20 版本字串進聊天欄：diag 是 www 版號、這行是
+        // server LPC 版號，兩者不一致就是連到舊 server。
+        send_core(conn, 0x008d, ([ "entity_id": 0,
+            "text": "[server] RO v28 (bat error stays)" ]));
         send_ro_bag_list(conn, players[conn]);
         send_ro_vending_boards(conn, players[conn]);
     }
 }
 
 void on_ro_tick(int conn, mapping packet) {
+    // ZC_NOTIFY_TIME 回 server tick（同 rAthena gettick），
+    // 不是 echo client 的 clientTime（進圖後經過毫秒）：
+    // echo 會把 client 時鐘同步到小數字軸，與移動封包的
+    // ro_tick_ms 不同軸（v9 順修）。
     mmorpg_conn_send(conn, 0x007f,
-        ([ "tick": packet["fields"]["tick"] ]));
+        ([ "tick": ro_tick_ms() ]));
+}
+
+void on_ro_ping_live(int conn, mapping packet) {
+    mmorpg_conn_send(conn, 0x0b1d, ([]));
+}
+
+// 未實作 CZ 的忽略 handler（v14）：封包表補齊長度是為了
+// framing 不失同步（load-end 後 0x08c9/0x0447 未定義曾讓
+// tick/move 全被吞），玩法本身未實作就明說、每 cmd 只 log
+// 一次（開機後首次），不假裝支援、也不刷屏。
+mapping ro_unimplemented_seen;
+void on_ro_unimplemented(int conn, mapping packet) {
+    int cmd = packet["cmd"];
+    if (!ro_unimplemented_seen) ro_unimplemented_seen = ([]);
+    if (ro_unimplemented_seen[cmd]) return;
+    ro_unimplemented_seen[cmd] = 1;
+    write("[map] ro unimplemented cmd=0x" +
+          sprintf("%x", cmd) + " conn=" + conn +
+          " (ignored, framing only)\n");
 }
 
 // CZ_REQNAME：現代 spawn 無名字欄，client 問名回 ZC_ACK_REQNAME。
@@ -7066,6 +7614,12 @@ void on_ro_contact_npc(int conn, mapping packet) {
     mapping p = players[conn];
     if (!p) return;
     int npc_id = packet["fields"]["npc_id"];
+    if (npc_entities && npc_entities[npc_id] &&
+        npc_entities[npc_id]["kind"] == "warp") {
+        on_warp_use(conn, ([ "fields":
+            ([ "name": npc_entities[npc_id]["warp_name"] ]) ]));
+        return;
+    }
     mapping shop = ro_shop_by_npc_id(npc_id);
     if (shop) {
         ro_shop_of[conn] = shop["name"];

@@ -1,50 +1,90 @@
-# mudlib_ro（RO mudlib）
+# mudlib 總覽 — ES2 扁平佈局
 
-**以 [LithosNet](https://github.com/dyher/LithosNet) driver 為地基的 RO 形狀 mudlib，ES2 扁平佈局，LPC 寫遊戲邏輯。**
+一棵 mudlib、兩個 config，共用同一份內容，只差啟動方式：
 
-本倉庫只放 RO 遊戲內容（mudlib）；driver 本體在 LithosNet 倉庫。想自己寫 MMORPG 的人請直接看 driver，不必被 RO 內容捆綁；想玩 RO 的人下載本倉庫 Release 的即玩包（lib＋driver 跨平台二進制）解壓即玩。
+| config | 用途 | 入口 |
+|---|---|---|
+| `config.mmorpg` | MMORPG server（Login/Char/Map 三伺服器、二進位協定＋www 頁遊） | `adm/obj/master.lpc` → `adm/boot.lpc` |
+| `config.neolith` | 經典 telnet demo＋自帶測試 | `adm/obj/master_demo.lpc` |
 
-## 內容
+第一次開服看 repo 根目錄 `docs/第一次開服.md`；桌面/Android 指定
+mudlib 與 config 的方式看 `docs/GUI與Android開服.md`。
 
-- Login / Char / Map 三伺服器同 driver，`NEOLITH_PROTOCOL=ro` 對齊真 RO client 協定（packetver 預設 20211103），demo 自有協定可切換。
-- 112 職業、特性素質、技能/任務/組隊/公會/倉庫/交易/露天/郵件/拍賣/寵物/城戰，封包族逐族對齊 rAthena 形狀。
-- www 頁遊：driver 內嵌 HTTP + WebSocket，開瀏覽器即玩；內建 roBrowser wsProxy（白名單形狀，非 open proxy）。
-- 倍率與旋鈕走 conf/import 差分檔，升級不衝突；新手範例庫在 `mudlib/examples/`。
-- rAthena / Hercules / auriga 的 db、npc 資源可直接匯入，欄位對映是 LPC 設定。
+## 結構圖
 
-## 快速開始
-
-下載 Release 即玩包（對應平台），解壓後：
-
-```bash
-./neolith-sharp -f mudlib/config.mmorpg
-# login 16900 / char 16121 / map 15121
-# 瀏覽器開 http://127.0.0.1:18080/ 玩 www 版
+```
+mudlib/
+  config.mmorpg       MMORPG config（login 16900 / char 16121 / map 15121）
+  config.neolith      telnet demo / 測試 config
+  adm/                管理層：daemon、master、協定表、開機
+    daemons/          *_d.lpc 系統 daemon（一系統一檔）
+    obj/              master（MMORPG）/ master_demo（telnet）/ test_harness
+    boot.lpc          開機：註冊協定、匯入資源、起三伺服器
+    protocols.lpc     封包表與協定定義（demo 協定＋ro 協定形狀）
+    battle_config.lpc 戰鬥/經濟倍率預設值（差分見 conf/）
+    simul_efun.lpc    全域 simul_efun
+    import_check.lpc / hercules_import_check.lpc  全量匯入檢查（tools 驅動）
+  cmds/               封包指令對照表（ES2 cmds/ 的對應說明，無程式檔）
+  clone/              可 clone 藍圖：player / mob / item / user
+  conf/               運維差分與覆寫分層（改數值不動主檔）
+  d/                  區域/地圖（一圖一目錄，格子檔＋README）
+  data/               範例資料庫（rAthena/Hercules 形狀）＋執行期存檔
+  examples/           新手 NPC 範例庫（不自動載入，複製改名即用）
+  feature/            可繼承行為模組（combat / inventory / skill / quest）
+  include/            標頭檔（globals.h 自動載入、mmorpg.h、tests.h）
+  log/                driver log 輸出（不進版控）
+  std/                基礎類別（char / mob / item / room / test_assert）
+  tests/              自帶測試（--test tests；lib/ 輔助、import_fixtures/ 匯入樣本）
+  bench/              效能基準 LPC（tools/bench 驅動）
+  www/                HTML5 頁遊客戶端（driver 內嵌 HTTP 提供）
 ```
 
-Android：安裝即玩包 APK，開 App 按「啟動伺服器」。mudlib 首次啟動解壓到 App 目錄，可直接改；也可指定自己的 mudlib 資料夾與 config。
+## 想改什麼，去哪
 
-示範帳號 `hero` / `secret`（GM 等級，**正式營運前務必移除或改密碼**）。
+| 想改 | 位置 |
+|---|---|
+| 玩法規則（戰鬥、技能、任務、交易…） | `adm/daemons/` 對應 daemon、`feature/` |
+| 封包格式 / 協定 | `adm/protocols.lpc`（driver 只做通用引擎） |
+| 倍率、稅率等旋鈕 | `conf/import/` 差分（見 `conf/README.md`） |
+| 物品/怪物/技能/任務資料 | `data/` 範例，或掛真 rAthena/Hercules 樹匯入 |
+| 地圖與出生點 | `d/<map>/`＋`adm/daemons/map_d.lpc` 註冊 |
+| NPC 對話/商店/傳送 | `data/npc_sample.txt` 形狀，或 `examples/` 複製改 |
+| 頁遊介面 | `www/index.html` |
 
-第一次開服完整步驟（改倍率、加 NPC、匯入 rAthena 資源）見 driver 倉庫 `docs/第一次開服.md`。
+原則：driver 保持通用、不寫死單一遊戲；遊戲差異用 LPC 設定與
+回呼表達。內容與註解繁體中文，識別字英文，rAthena 原文欄位
+保留相容、顯示層繁中。
 
-## 驗收數字（誠實版）
+## 啟動與測試
 
-- rAthena 對齊審計（真樹/真表分母、可重跑 `tools/compat_audit.py`）：npc 指令加權覆蓋 99.96%、bonus 加權認識 97.5%、SC 加權真結算 75.0%（剩餘多為視覺特效與技能名假陽性，不灌水）。
-- 官方 rAthena npc 整樹載入開機：1,138 檔、解析率 99.97%。
+```bash
+# MMORPG server（repo 根目錄，已編好 driver dll）
+dotnet neolith-sharp.dll -f mudlib/config.mmorpg
+# 示範帳號 hero/secret、mage/secret；瀏覽器開 http://127.0.0.1:18080/ 玩 www 版
 
-## 誠實保留
+# 自帶測試
+dotnet neolith-sharp.dll --test tests
 
-- 真 RO client / 真 roBrowser + 真 GRF 的完整實機驗證仍在進行；協定以模擬 client e2e 全流程驗證為準，欄位佈局有推斷成分處已在文件標明。
-- GRF/SPR-ACT 等原廠資源需自備，本 repo 不附。
-- 公式多為 rAthena 形狀近似並逐項校準中；地圖為程式生成骨架地形，非原廠 GAT。
+# 端到端（登入→選角→進圖→戰鬥/商店/任務…，含重啟持久化）
+python3 tools/mmorpg_e2e.py
+python3 tools/www_e2e.py
+```
 
-## 授權與權利聲明
+資源復用：`adm/daemons/resource_d.lpc` 透過 driver 通用解析器
+載入 item/mob/skill/quest 資料庫與 npc script，欄位對映是
+`item_d`/`mob_d`/`skill_d`/`quest_d`/`npc_d` 的 LPC 設定。
+預設讀 `data/` 的小範例；掛真 rAthena 樹用
+`tools/rathena_import.py` 驗證全量匯入（不複製內容進 repo）。
 
-自寫程式碼採 MIT 授權。RO 相關名稱與原廠資源權利屬原權利方，本專案為非商業學習復刻；資源包不在 MIT 授權範圍內，權利方有意見可聯繫維護者配合下架或調整。
+## 2027-01-02 實機進度（v2–v28）
 
-## roBrowser 整合（www/ro/）
+PocketNT win-x64＋自備 GRF 實機已證實：登入、選角、進
+prontera、走路、NPC 對話、傳送光圈、攻擊動作/傷害/死亡、
+持續攻擊、受擊血量更新。driver 測試 7084/7084。
+修復明細見 `docs/RO-v2修復批.md`～`docs/RO-v28修復批.md`，
+全比對疏漏見 `docs/RO全比對疏漏清單-20270102晚間.md`。
 
-開服後瀏覽器開 `http://127.0.0.1:18080/ro/`，設定已預填（127.0.0.1:16900、packetver 20211103、wsProxy ws://127.0.0.1:5999/、封包混淆關），幾乎不用改。GRF 自備放入 `www/ro-resources/`，載入順序改 `www/ro/data.ini`（數字小先載入、後面覆蓋前面，官方在前、自製在後，像以前 RO 客戶端的 DATA.INI）。細節見 `www/ro/README.md`。
-
-誠實保留：roBrowser 本體 bundle 尚未打包進 `www/ro/`（目前是整合頁＋預填設定＋資源狀態檢查，打包需 vite build，列下一批）；真 GRF 渲染未實機校準，data.ini 覆蓋順序僅以假檔 smoke 驗證。本 repo 不附原廠 GRF。
+待驗證：人物名字未顯示在角色底下、偶爾頓挫、放置斷線/
+WebGL context lost、193 支 CZ 未實作只防失同步、逐格 gat
+未對齊、NPC/怪合成佈局、真原版 client 未對接。
+roBrowser bundle（GPL-3.0）未含本 repo，GRF 自備。

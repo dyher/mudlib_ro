@@ -37,14 +37,15 @@ mapping charinfo_record(mapping ch, int slot) {
         "maxhp": ch["max_hp"] ? ch["max_hp"] : 100,
         "sp": ch["sp"] ? ch["sp"] : 50,
         "maxsp": ch["max_sp"] ? ch["max_sp"] : 50,
-        "walkspeed": 150, "job": ch["job"], "hair": 1, "weapon": 0,
+        "walkspeed": 150, "job": ch["job"], "hair": 1, "body": 0,
+        "weapon": 0,
         "level": ch["level"], "skillpoint": 0,
         "head_bottom": 0, "shield": 0, "head_top": 0, "head_mid": 0,
         "hair_color": 0, "clothes_color": 0, "name": ch["name"],
         "str": ch["str"] ? ch["str"] : 1, "agi": ch["agi"] ? ch["agi"] : 1,
         "vit": ch["vit"] ? ch["vit"] : 1, "int": ch["int"] ? ch["int"] : 1,
         "dex": ch["dex"] ? ch["dex"] : 1, "luk": ch["luk"] ? ch["luk"] : 1,
-        "slot": slot, "rename": 0, "map": ch["map"] + ".gat",
+        "slot": slot, "haircolor": 0, "rename": 0, "map": ch["map"] + ".gat",
         "delete_date": 0, "robe": 0, "slotchange": 0,
         "rename_addon": 0,
         "sex": ch["gender"] == "female" ? 0 : 1,
@@ -125,6 +126,9 @@ void on_char_delete(int conn, mapping packet) {
     send_char_list(conn, account_id);
 }
 
+// CZ_PING keepalive：無回覆、無 log（每 10 秒一支，避免刷屏）。
+void on_ping(int conn, mapping packet) { }
+
 void on_char_select(int conn, mapping packet) {
     int account_id = conns[conn];
     if (!account_id) {
@@ -197,9 +201,13 @@ void send_zonesvr(int conn, int char_id, string map, int port,
             "ip": a + (b << 8) + (c << 16) + (d << 24),
             "port": port,
         ]);
+        write("[char] select char=" + char_id + " -> " + map +
+              ".gat map_port=" + port + "\n");
         if (load_object("/adm/daemons/packetver_d")
                 ->query_packetver() >= 20170315) {
-            body["domain"] = ip;
+            // serverAddress 字串同 login accept： "ip:port"，
+            // roBrowser 含 ':' 時以它覆寫數值 ip/port。
+            body["domain"] = ip + ":" + port;
             mmorpg_conn_send(conn, 0x0ac5, body);
         } else {
             mmorpg_conn_send(conn, 0x0071, body);

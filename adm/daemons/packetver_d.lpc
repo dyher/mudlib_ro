@@ -156,7 +156,10 @@ mapping merge_imported(mapping packets) {
 }
 
 // CHARACTER_INFO 紀錄形狀（char list 0x006b 的重複紀錄）：
-// packetver >= 20211103 為 64-bit exp/hp/sp 形狀，其餘經典形狀。
+// packetver >= 20211103 為 64-bit exp/hp/sp 形狀（175 bytes，
+// 對齊 roBrowser PacketVerManager calculateBlockSize），其餘經典形狀。
+// 注意 body（head 後 H）與 haircolor（slot 後 B）不可漏：
+// 漏了紀錄 172 bytes，client 報 CHARACTER_INFO size error（v5 實機）。
 mixed *charinfo_fields() {
     if (packetver >= 20211103)
         return ({
@@ -168,7 +171,8 @@ mixed *charinfo_fields() {
             ({ "hp", "q" }), ({ "maxhp", "q" }),
             ({ "sp", "q" }), ({ "maxsp", "q" }),
             ({ "walkspeed", "H" }), ({ "job", "H" }),
-            ({ "hair", "H" }), ({ "weapon", "H" }),
+            ({ "hair", "H" }), ({ "body", "H" }),
+            ({ "weapon", "H" }),
             ({ "level", "H" }), ({ "skillpoint", "H" }),
             ({ "head_bottom", "H" }), ({ "shield", "H" }),
             ({ "head_top", "H" }), ({ "head_mid", "H" }),
@@ -176,7 +180,8 @@ mixed *charinfo_fields() {
             ({ "name", "s24" }),
             ({ "str", "B" }), ({ "agi", "B" }), ({ "vit", "B" }),
             ({ "int", "B" }), ({ "dex", "B" }), ({ "luk", "B" }),
-            ({ "slot", "B" }), ({ "rename", "H" }),
+            ({ "slot", "B" }), ({ "haircolor", "B" }),
+            ({ "rename", "H" }),
             ({ "map", "s16" }), ({ "delete_date", "I" }),
             ({ "robe", "I" }), ({ "slotchange", "I" }),
             ({ "rename_addon", "I" }), ({ "sex", "B" }),
@@ -190,7 +195,8 @@ mixed *charinfo_fields() {
         ({ "hp", "i" }), ({ "maxhp", "i" }),
         ({ "sp", "h" }), ({ "maxsp", "h" }),
         ({ "walkspeed", "H" }), ({ "job", "H" }),
-        ({ "hair", "H" }), ({ "weapon", "H" }),
+        ({ "hair", "H" }), ({ "body", "H" }),
+        ({ "weapon", "H" }),
         ({ "level", "H" }), ({ "skillpoint", "H" }),
         ({ "head_bottom", "H" }), ({ "shield", "H" }),
         ({ "head_top", "H" }), ({ "head_mid", "H" }),
@@ -198,7 +204,8 @@ mixed *charinfo_fields() {
         ({ "name", "s24" }),
         ({ "str", "B" }), ({ "agi", "B" }), ({ "vit", "B" }),
         ({ "int", "B" }), ({ "dex", "B" }), ({ "luk", "B" }),
-        ({ "slot", "B" }), ({ "rename", "H" }), ({ "map", "s16" }),
+        ({ "slot", "B" }), ({ "haircolor", "B" }),
+        ({ "rename", "H" }), ({ "map", "s16" }),
         ({ "delete_date", "I" }), ({ "robe", "I" }),
         ({ "slotchange", "I" }), ({ "rename_addon", "I" }),
         ({ "sex", "B" }),
@@ -370,23 +377,38 @@ mixed *equip_item_fields() {
 }
 
 // kind: "stand" | "new" | "move" -> spawn cmd（依門檻選形狀）
+// 對映照 client build（roBrowser PacketRegister）：
+// 0x09fd=NOTIFY_MOVEENTRY11、0x09fe=NOTIFY_NEWENTRY11、
+// 0x09ff=NOTIFY_STANDENTRY11。v14 以前 move/new 對映反了。
 int spawn_cmd(string kind) {
     if (!modern_spawn()) return 0x0078;
-    if (kind == "move") return 0x09fe;
-    if (kind == "new") return 0x09fd;
+    if (kind == "move") return 0x09fd;
+    if (kind == "new") return 0x09fe;
     return 0x09ff;
 }
 
-// 現代 spawn 紀錄欄位（0x09ff/0x09fd 同形；0x09fe 以
-// tick+pos6 取代 pos3）。object_type：0 玩家、1 NPC/怪、
-// 2 寵物（map_d 翻譯層填，形狀近似未真機驗證）。
-mixed *modern_spawn_fields(int moving) {
+// 現代 spawn 紀錄欄位，照 client build 解析形狀逐欄對齊
+// （v15 修：v14 以前 shield 只送 H 且位置在 head_bottom 後，
+// client >= 20181121 讀 shield 為 I，之後欄位全錯位 2 bytes，
+// PosDir/state/hp 解成垃圾；stand 尾段還缺 state byte、
+// hp/max_hp 順序反、缺尾端 name 變長字串）。
+// object_type：0 玩家、1 NPC/怪、2 寵物（map_d 翻譯層填）。
+// kind: "stand" | "new" | "move"；三形差異：
+// move 在 head_bottom 後插 tick、位置用 pos6、尾段 max_hp 在前；
+// stand 尾段 xsize/ysize 後有 state byte；new 兩者皆無。
+mixed *modern_spawn_fields(string kind) {
     mixed *head = ({
         ({ "object_type", "B" }), ({ "entity_id", "I" }),
         ({ "account_id", "I" }), ({ "speed", "H" }),
         ({ "opt1", "H" }), ({ "opt2", "H" }), ({ "option", "I" }),
         ({ "class", "H" }), ({ "hair", "H" }), ({ "weapon", "I" }),
-        ({ "head_bottom", "H" }), ({ "shield", "H" }),
+    });
+    if (packetver >= 20181121)
+        head += ({ ({ "shield", "I" }) });
+    head += ({ ({ "head_bottom", "H" }) });
+    if (kind == "move")
+        head += ({ ({ "tick", "I" }) });
+    head += ({
         ({ "head_top", "H" }), ({ "head_mid", "H" }),
         ({ "hair_color", "H" }), ({ "clothes_color", "H" }),
         ({ "head_dir", "H" }), ({ "robe", "H" }),
@@ -394,16 +416,24 @@ mixed *modern_spawn_fields(int moving) {
         ({ "manner", "H" }), ({ "virtue", "I" }),
         ({ "karma", "B" }), ({ "sex", "B" }),
     });
-    mixed *tail = ({
-        ({ "xsize", "B" }), ({ "ysize", "B" }),
+    if (kind == "move")
+        head += ({ ({ "move", "pos6" }) });
+    else
+        head += ({ ({ "pos", "pos3" }) });
+    head += ({ ({ "xsize", "B" }), ({ "ysize", "B" }) });
+    if (kind == "stand")
+        head += ({ ({ "state", "B" }) });
+    head += ({
         ({ "level", "H" }), ({ "font", "H" }),
-        ({ "max_hp", "I" }), ({ "hp", "I" }),
-        ({ "boss", "B" }), ({ "body", "H" }),
     });
-    if (moving)
-        return head + ({ ({ "tick", "I" }), ({ "move", "pos6" }) }) +
-            tail;
-    return head + ({ ({ "pos", "pos3" }) }) + tail;
+    if (kind == "move")
+        head += ({ ({ "max_hp", "I" }), ({ "hp", "I" }) });
+    else
+        head += ({ ({ "hp", "I" }), ({ "max_hp", "I" }) });
+    head += ({
+        ({ "boss", "B" }), ({ "body", "H" }), ({ "name", "z" }),
+    });
+    return head;
 }
 
 // cmd 混淆管線（map 連線）：cryptKey 依 packet_keys 輪替，
@@ -475,8 +505,9 @@ void define_ro_protocols() {
     mmorpg_proto_define("ro_login", cfg);
 
     // ---- 角色 Char -------------------------------------------------------
-    // 連線開頭 client 先送 4 bytes account_id（prefix_bytes 跳過），
-    // 之後才是封包流。
+    // 連線開頭真 client 先送 4 bytes account_id，roBrowser 直接送
+    // CH_ENTER 不送 prefix；prefix_auto 兩形狀都收（首 cmd 已知
+    // 就不跳，否則跳 4 bytes）。
     mapping char_packets = ([
         // CH_ENTER：固定 17
         0x0065: ([ "len": 17, "handler": "on_char_enter", "fields": ({
@@ -498,6 +529,12 @@ void define_ro_protocols() {
         // CH_SELECT_CHAR：固定 3，slot
         0x0066: ([ "len": 3, "handler": "on_char_select",
                    "fields": ({ ({ "slot", "B" }) }) ]),
+        // CZ_PING（char 階段 keepalive）：roBrowser 選角畫面每
+        // 10 秒送 0x0187+account_id；未定義時 unknown=error
+        // 會以 protocol_error 斷開 char 連線，之後選角封包
+        // 無處可去、client 卡 Please wait（v6 實機根因）。
+        0x0187: ([ "len": 6, "handler": "on_ping",
+                   "fields": ({ ({ "account_id", "I" }) }) ]),
         // CH_MAKE_CHAR：name + slot + haircolor + hairstyle
         // （20151001+ 形狀尾端 job；舊形狀以 x2 補齊同長）
         0x0067: ([ "len": 37, "handler": "on_ro_char_create",
@@ -530,6 +567,7 @@ void define_ro_protocols() {
     }
     cfg = base_config();
     cfg["prefix_bytes"] = 4;
+    cfg["prefix_auto"] = 1;
     cfg["packets"] = merge_imported(char_packets);
     mmorpg_proto_define("ro_char", cfg);
 
@@ -540,6 +578,23 @@ void define_ro_protocols() {
             ({ "account_id", "I" }), ({ "char_id", "I" }),
             ({ "auth", "I" }), ({ "tick", "I" }), ({ "sex", "B" }),
         }) ]),
+        // CZ_ENTER2（packetver >= 20180307，roBrowser 進圖形狀）：
+        // 0x0436，20210630+ 尾端多 unknown I，共 23。
+        // 欄位命名對齊 CZ_ENTER，同一 on_map_enter 處理；
+        // 未定義同樣會 unknown=error 斷線卡 Please wait。
+        0x0436: ([ "len": 23, "handler": "on_map_enter", "fields": ({
+            ({ "account_id", "I" }), ({ "char_id", "I" }),
+            ({ "auth", "I" }), ({ "tick", "I" }),
+            ({ "unknown", "I" }), ({ "sex", "B" }),
+        }) ]),
+        // CZ_REQUEST_TIME2（map 階段 ping，>= 20180307）：
+        // 0x0360 len 6，同 on_ro_tick 回 0x007f。
+        0x0360: ([ "len": 6, "handler": "on_ro_tick",
+                   "fields": ({ ({ "tick", "I" }) }) ]),
+        // CZ_PING_LIVE / ZC_PING_LIVE：len 2 keepalive 往返。
+        0x0b1c: ([ "len": 2, "handler": "on_ro_ping_live",
+                   "fields": ({}) ]),
+        0x0b1d: ([ "len": 2, "fields": ({}) ]),
         // ZC_ACCEPT_ENTER：tick + packed pos + 視野尺寸
         0x0073: ([ "len": 11, "fields": ({
             ({ "tick", "I" }), ({ "pos", "pos3" }),
@@ -572,18 +627,61 @@ void define_ro_protocols() {
             ({ "entity_id", "I" }), ({ "reason", "B" }),
         }) ]),
         // CZ_REQUEST_MOVE / MOVE2：packed 目的地 dest
+        // （20211103 roBrowser 送 MOVE2 0x035f，見 MovementController）
         0x0085: ([ "len": 5, "handler": "on_ro_move",
                    "fields": ({ ({ "pos", "pos3" }) }) ]),
         0x035f: ([ "len": 5, "handler": "on_ro_move",
                    "fields": ({ ({ "pos", "pos3" }) }) ]),
-        // ZC_NOTIFY_MOVE：entity + src/dst packed + tick（移動通知）
+        // ZC_NOTIFY_MOVE：entity + src/dst packed + tick（他人移動）
         0x0086: ([ "len": 16, "fields": ({
             ({ "entity_id", "I" }), ({ "move", "pos6" }),
             ({ "tick", "I" }),
         }) ]),
+        // ZC_NOTIFY_PLAYERMOVE：自己移動專用（tick + src/dst）。
+        // v7 實機自己只收到 0x0086 且 src=dst，client walkTo
+        // 同格不動；自己必須走 0x0087（onPlayerMove）。
+        0x0087: ([ "len": 12, "fields": ({
+            ({ "tick", "I" }), ({ "move", "pos6" }),
+        }) ]),
+        // 現代 cmd 別名（20211103）：未定義時 unknown=error
+        // 斷線——點地轉向/撿物/問名/攻擊/技能都會送這些。
+        0x0361: ([ "len": 5, "handler": "on_ro_change_direction",
+                   "fields": ({ ({ "head_dir", "h" }),
+                                ({ "dir", "B" }) }) ]),
+        0x0362: ([ "len": 6, "handler": "on_ro_pickup",
+                   "fields": ({ ({ "ground_id", "I" }) }) ]),
+        0x0368: ([ "len": 6, "handler": "on_ro_reqname",
+                   "fields": ({ ({ "target_id", "I" }) }) ]),
+        0x0437: ([ "len": 7, "handler": "on_attack", "fields": ({
+            ({ "target_id", "I" }), ({ "action", "B" }),
+        }) ]),
+        0x0438: ([ "len": 10, "handler": "on_ro_use_skill",
+                   "fields": ({
+                       ({ "level", "H" }), ({ "skill_id", "H" }),
+                       ({ "target_id", "I" }),
+                   }) ]),
+        0x0af4: ([ "len": 11, "handler": "on_ro_use_skill_ground",
+                   "fields": ({
+                       ({ "level", "H" }), ({ "skill_id", "H" }),
+                       ({ "x", "H" }), ({ "y", "H" }),
+                       ({ "unknown", "B" }),
+                   }) ]),
         // CZ_REQUEST_ACT：target + action（0 攻擊 2 坐下 3 站起）
         0x0089: ([ "len": 7, "handler": "on_attack", "fields": ({
             ({ "target_id", "I" }), ({ "action", "B" }),
+        }) ]),
+        // ZC_SKILL_ENTRY：地面技能單位（warp 光圈 job=128）
+        0x011f: ([ "len": 16, "fields": ({
+            ({ "entity_id", "I" }), ({ "creator_id", "I" }),
+            ({ "x", "h" }), ({ "y", "h" }),
+            ({ "job", "B" }), ({ "visible", "B" }),
+        }) ]),
+        0x0120: ([ "len": 6, "fields": ({
+            ({ "entity_id", "I" }),
+        }) ]),
+        // ZC_ATTACK_RANGE：client 點怪自動走近距離
+        0x013a: ([ "len": 4, "fields": ({
+            ({ "range", "h" }),
         }) ]),
         // ZC_NOTIFY_ACT：戰鬥結果
         0x008a: ([ "len": 29, "fields": ({
@@ -601,8 +699,9 @@ void define_ro_protocols() {
             ({ "entity_id", "I" }), ({ "text", "z" }),
         }) ]),
         // ZC_ITEM_ENTRY / ZC_ITEM_DISAPPEAR：地面物品
-        0x009d: ([ "len": 17, "fields": ({
-            ({ "entity_id", "I" }), ({ "item_id", "H" }),
+        // >=20181121 item_id 為 I、len 19（client ITEM_ENTRY）
+        0x009d: ([ "len": 19, "fields": ({
+            ({ "entity_id", "I" }), ({ "item_id", "I" }),
             ({ "identify", "B" }), ({ "x", "H" }), ({ "y", "H" }),
             ({ "count", "H" }), ({ "subx", "B" }), ({ "suby", "B" }),
         }) ]),
@@ -1473,8 +1572,11 @@ void define_ro_protocols() {
             ({ "account_id", "I" }), ({ "char_id", "I" }),
             ({ "online", "I" }),
         }) ]),
-        0x014d: ([ "len": 6, "handler": "on_ro_guild_menu",
-                   "fields": ({ ({ "type", "I" }) }) ]),
+        // CZ_REQ_GUILD_MENUINTERFACE：固定 len 2（無 type 欄；
+        // type 在 0x014f REQ_GUILD_MENU）。舊定義 len 6 會多吃
+        // 下一封包 4 bytes 失同步（v14 對照 client build 修正）。
+        0x014d: ([ "len": 2, "handler": "on_ro_guild_menu",
+                   "fields": ({}) ]),
         0x01b6: ([ "len": 110, "fields": ({
             ({ "guild_id", "I" }), ({ "level", "I" }),
             ({ "members", "I" }), ({ "max_members", "I" }),
@@ -1602,6 +1704,13 @@ void define_ro_protocols() {
         0x00b3: ([ "len": 3, "fields": ({
             ({ "type", "B" }),
         }) ]),
+        // ZC_RESURRECTION：AID + type。client 靠這支解除
+        // DEAD 動作與死亡選單（Escape.resetMenu 只在此
+        // handler 呼叫）；缺了點 savepoint 傳送過去仍
+        // 躺著、選單不關（v24 實機）。
+        0x0148: ([ "len": 8, "fields": ({
+            ({ "entity_id", "I" }), ({ "type", "H" }),
+        }) ]),
         0x00bf: ([ "len": 3, "handler": "on_ro_emotion",
                    "fields": ({ ({ "type", "B" }) }) ]),
         0x00c0: ([ "len": 7, "fields": ({
@@ -1612,9 +1721,11 @@ void define_ro_protocols() {
         0x018b: ([ "len": 4, "fields": ({
             ({ "result", "H" }),
         }) ]),
-        0x07f6: ([ "len": 13, "fields": ({
-            ({ "char_id", "I" }), ({ "amount", "I" }),
-            ({ "type", "H" }), ({ "quest", "B" }),
+        // client NOTIFY_EXP len 14：AID/amount/varID(1 base
+        // 2 job)/expType(0 一般 1 任務)
+        0x07f6: ([ "len": 14, "fields": ({
+            ({ "char_id", "I" }), ({ "amount", "i" }),
+            ({ "type", "H" }), ({ "quest", "h" }),
         }) ]),
     ]);
     // 郵件門檻形狀（cmd/欄位依 packetver，見 mail_*_cmd）
@@ -1689,17 +1800,229 @@ void define_ro_protocols() {
             }) ]);
     }
     if (modern_spawn()) {
-        // 現代 spawn 族（門檻見 modern_spawn）：stand/new 同形
-        // 79 bytes，move 含 tick+pos6 共 86 bytes（形狀近似）
-        map_packets[0x09ff] = ([ "len": 79,
-            "fields": modern_spawn_fields(0) ]);
-        map_packets[0x09fd] = ([ "len": 79,
-            "fields": modern_spawn_fields(0) ]);
-        map_packets[0x09fe] = ([ "len": 86,
-            "fields": modern_spawn_fields(1) ]);
+        // 現代 spawn 族（門檻見 modern_spawn）：尾端 name 變長
+        // 字串，三形皆 len -1。cmd 對映見 spawn_cmd。
+        map_packets[0x09ff] = ([ "len": -1,
+            "fields": modern_spawn_fields("stand") ]);
+        map_packets[0x09fe] = ([ "len": -1,
+            "fields": modern_spawn_fields("new") ]);
+        map_packets[0x09fd] = ([ "len": -1,
+            "fields": modern_spawn_fields("move") ]);
     }
+    // ---- CZ 長度表補齊（v14 實機根因）----------------------
+    // roBrowser 進圖 load-end 後立刻送 0x08c9（商城清單）與
+    // 0x0447（BLOCKING_PLAY_CANCEL），兩者皆固定 len 2 且不在
+    // 表內：unknown cmd 被當變長封包、len 欄讀到下一封包的
+    // cmd（0x0447=1095），串流失同步，之後 tick/move 全被
+    // 當 payload 吞掉、不 dispatch 也不斷線（S2C 照常）。
+    // 同形狀缺口共 193 支 CZ（client 會送、表內無定義），
+    // 長度照 client build 形狀（20211103）補齊；未實作玩法
+    // 走 on_ro_unimplemented 忽略+log 一次，不假裝支援。
+    map_packets[0x0082] = ([ "len": 2, "handler": "on_ro_request_quit" ]); // REQUEST_QUIT
+    map_packets[0x0099] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // BROADCAST
+    map_packets[0x00bb] = ([ "len": 5, "handler": "on_ro_unimplemented" ]); // STATUS_CHANGE classic
+    map_packets[0x00c1] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_USER_COUNT
+    map_packets[0x00cc] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // DISCONNECT_CHARACTER
+    map_packets[0x00ce] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // DISCONNECT_ALL_CHARACTER
+    map_packets[0x00cf] = ([ "len": 27, "handler": "on_ro_unimplemented" ]); // SETTING_WHISPER_PC
+    map_packets[0x00d0] = ([ "len": 3, "handler": "on_ro_unimplemented" ]); // SETTING_WHISPER_STATE
+    map_packets[0x00d3] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_WHISPER_LIST
+    map_packets[0x00d5] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // CREATE_CHATROOM
+    map_packets[0x00d9] = ([ "len": 14, "handler": "on_ro_unimplemented" ]); // REQ_ENTER_ROOM
+    map_packets[0x00de] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // CHANGE_CHATROOM
+    map_packets[0x00e0] = ([ "len": 30, "handler": "on_ro_unimplemented" ]); // REQ_ROLE_CHANGE
+    map_packets[0x00e2] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // REQ_EXPEL_MEMBER
+    map_packets[0x00e3] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // EXIT_ROOM
+    map_packets[0x0103] = ([ "len": 30, "handler": "on_ro_unimplemented" ]); // REQ_EXPEL_GROUP_MEMBER
+    map_packets[0x0118] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CANCEL_LOCKON
+    map_packets[0x011b] = ([ "len": 20, "handler": "on_ro_unimplemented" ]); // SELECT_WARPPOINT
+    map_packets[0x011d] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REMEMBER_WARPPOINT
+    map_packets[0x0126] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // MOVE_ITEM_FROM_BODY_TO_CART
+    map_packets[0x0127] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // MOVE_ITEM_FROM_CART_TO_BODY
+    map_packets[0x0128] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // MOVE_ITEM_FROM_STORE_TO_CART
+    map_packets[0x0129] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // MOVE_ITEM_FROM_CART_TO_STORE
+    map_packets[0x012a] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_CARTOFF
+    map_packets[0x013f] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // ITEM_CREATE
+    map_packets[0x0140] = ([ "len": 22, "handler": "on_ro_unimplemented" ]); // MOVETO_MAP
+    map_packets[0x014f] = ([ "len": 6, // REQ_GUILD_MENU
+        "handler": "on_ro_guild_menu", "fields": ({ ({ "type", "I" }) }) ]);
+    map_packets[0x0151] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_GUILD_EMBLEM_IMG
+    map_packets[0x0153] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // REGISTER_GUILD_EMBLEM_IMG
+    map_packets[0x0155] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // REQ_CHANGE_MEMBERPOS
+    map_packets[0x0157] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_OPEN_MEMBER_INFO
+    map_packets[0x0159] = ([ "len": 54, "handler": "on_ro_unimplemented" ]); // REQ_LEAVE_GUILD
+    map_packets[0x015b] = ([ "len": 54, "handler": "on_ro_unimplemented" ]); // REQ_BAN_GUILD
+    map_packets[0x015d] = ([ "len": 42, "handler": "on_ro_unimplemented" ]); // REQ_DISORGANIZE_GUILD
+    map_packets[0x0161] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // REG_CHANGE_GUILD_POSITIONINFO
+    map_packets[0x0170] = ([ "len": 14, "handler": "on_ro_unimplemented" ]); // REQ_ALLY_GUILD
+    map_packets[0x0178] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // REQ_ITEMIDENTIFY
+    map_packets[0x017a] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // REQ_ITEMCOMPOSITION_LIST
+    map_packets[0x017c] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_ITEMCOMPOSITION
+    map_packets[0x0180] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_HOSTILE_GUILD
+    map_packets[0x0183] = ([ "len": 10, "handler": "on_ro_unimplemented" ]); // REQ_DELETE_RELATED_GUILD
+    map_packets[0x0187] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // PING
+    map_packets[0x018e] = ([ "len": 18, "handler": "on_ro_unimplemented" ]); // REQMAKINGITEM
+    map_packets[0x0193] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CLOSE_STORE
+    map_packets[0x0197] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // RESET
+    map_packets[0x019c] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // LOCALBROADCAST
+    map_packets[0x019d] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // CHANGE_EFFECTSTATE
+    map_packets[0x01ae] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // REQ_MAKINGARROW
+    map_packets[0x01af] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // REQ_CHANGECART
+    map_packets[0x01ba] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // REMOVE_AID
+    map_packets[0x01bb] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // SHIFT
+    map_packets[0x01bc] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // RECALL
+    map_packets[0x01bd] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // RECALL_GID
+    map_packets[0x01ce] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // SELECTAUTOSPELL
+    map_packets[0x01d5] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // INPUT_EDITDLGSTR
+    map_packets[0x01e7] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // DORIDORI
+    map_packets[0x01e8] = ([ "len": 28, "handler": "on_ro_unimplemented" ]); // MAKE_GROUP2
+    map_packets[0x01ed] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CHOPOKGI
+    map_packets[0x01fd] = ([ "len": 15, "handler": "on_ro_unimplemented" ]); // REQ_ITEMREPAIR
+    map_packets[0x0202] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // ADD_FRIENDS
+    map_packets[0x0203] = ([ "len": 10, "handler": "on_ro_unimplemented" ]); // DELETE_FRIENDS
+    map_packets[0x0208] = ([ "len": 14, "handler": "on_ro_unimplemented" ]); // ACK_REQ_ADD_FRIENDS
+    map_packets[0x0213] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // REQ_STATUS_GM
+    map_packets[0x0217] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // BLACKSMITH_RANK
+    map_packets[0x0218] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // ALCHEMIST_RANK
+    map_packets[0x0222] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_WEAPONREFINE
+    map_packets[0x0225] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // TAEKWON_RANK
+    map_packets[0x022d] = ([ "len": 5, "handler": "on_ro_unimplemented" ]); // COMMAND_MER
+    map_packets[0x0231] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // RENAME_MER
+    map_packets[0x0232] = ([ "len": 9, "handler": "on_ro_unimplemented" ]); // REQUEST_MOVENPC
+    map_packets[0x0233] = ([ "len": 11, "handler": "on_ro_unimplemented" ]); // REQUEST_ACTNPC
+    map_packets[0x0234] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQUEST_MOVETOOWNER
+    map_packets[0x023f] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // MAIL_GET_LIST
+    map_packets[0x0241] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // MAIL_OPEN
+    map_packets[0x0243] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // MAIL_DELETE
+    map_packets[0x0244] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // MAIL_GET_ITEM
+    map_packets[0x0246] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // MAIL_RESET_ITEM
+    map_packets[0x0247] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // MAIL_ADD_ITEM classic
+    map_packets[0x0248] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // MAIL_SEND
+    map_packets[0x025b] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // REQ_MAKINGITEM
+    map_packets[0x0273] = ([ "len": 30, "handler": "on_ro_unimplemented" ]); // REQ_MAIL_RETURN
+    map_packets[0x0288] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // PC_BUY_CASH_POINT_ITEM
+    map_packets[0x0292] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // STANDING_RESURRECTION
+    map_packets[0x029f] = ([ "len": 3, "handler": "on_ro_unimplemented" ]); // MER_COMMAND
+    map_packets[0x02b6] = ([ "len": 7, "handler": "on_ro_unimplemented" ]); // ACTIVE_QUEST
+    map_packets[0x02ba] = ([ "len": 11, "handler": "on_ro_unimplemented" ]); // SHORTCUT_KEY_CHANGE1
+    map_packets[0x02c4] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // PARTY_JOIN_REQ
+    map_packets[0x02c7] = ([ "len": 7, "handler": "on_ro_unimplemented" ]); // PARTY_JOIN_REQ_ACK
+    map_packets[0x02cf] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // MEMORIALDUNGEON_COMMAND
+    map_packets[0x02d6] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // EQUIPWIN_MICROSCOPE
+    map_packets[0x02db] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // BATTLEFIELD_CHAT
+    map_packets[0x02f1] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // PROGRESS
+    map_packets[0x0363] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // ITEM_THROW2
+    map_packets[0x0364] = ([ "len": 8, // MOVE_ITEM_FROM_BODY_TO_STORE2
+        "handler": "on_ro_storage_deposit", "fields": ({ ({ "index", "H" }), ({ "amount", "I" }) }) ]);
+    map_packets[0x0365] = ([ "len": 8, // MOVE_ITEM_FROM_STORE_TO_BODY2
+        "handler": "on_ro_storage_withdraw", "fields": ({ ({ "index", "H" }), ({ "amount", "I" }) }) ]);
+    map_packets[0x0366] = ([ "len": 10, // USE_SKILL_TOGROUND2
+        "handler": "on_ro_use_skill_ground", "fields": ({ ({ "level", "H" }), ({ "skill_id", "H" }), ({ "x", "H" }), ({ "y", "H" }) }) ]);
+    map_packets[0x0369] = ([ "len": 6, // REQNAME_BYGID2
+        "handler": "on_ro_reqname", "fields": ({ ({ "target_id", "I" }) }) ]);
+    map_packets[0x0439] = ([ "len": 8, // USE_ITEM2
+        "handler": "on_ro_use_item", "fields": ({ ({ "index", "H" }), ({ "account_id", "I" }) }) ]);
+    map_packets[0x0443] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // SKILL_SELECT_RESPONSE
+    map_packets[0x0447] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // BLOCKING_PLAY_CANCEL
+    map_packets[0x07d7] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // GROUPINFO_CHANGE_V2
+    map_packets[0x07da] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // CHANGE_GROUP_MASTER
+    map_packets[0x07e4] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // ITEMLISTWIN_RES
+    map_packets[0x0811] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // REQ_OPEN_BUYING_STORE
+    map_packets[0x0815] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_CLOSE_BUYING_STORE
+    map_packets[0x0817] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_CLICK_TO_BUYING_STORE
+    map_packets[0x0819] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // REQ_TRADE_BUYING_STORE
+    map_packets[0x0835] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // SEARCH_STORE_INFO
+    map_packets[0x0838] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // SEARCH_STORE_INFO_NEXT_PAGE
+    map_packets[0x083b] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CLOSE_SEARCH_STORE_INFO
+    map_packets[0x083c] = ([ "len": 12, "handler": "on_ro_unimplemented" ]); // SSILIST_ITEM_CLICK
+    map_packets[0x0844] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // HBT/SE_CASHSHOP_OPEN1
+    map_packets[0x0848] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // SE_PC_BUY_CASHITEM_LIST
+    map_packets[0x084a] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CASH_SHOP_CLOSE
+    map_packets[0x08c9] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // PC_CASH_POINT_ITEMLIST
+    map_packets[0x08d7] = ([ "len": 28, "handler": "on_ro_unimplemented" ]); // REQ_ENTRY_QUEUE_APPLY
+    map_packets[0x08da] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // REQ_ENTRY_QUEUE_CANCEL
+    map_packets[0x08e0] = ([ "len": 51, "handler": "on_ro_unimplemented" ]); // REPLY_LOBBY_ADMISSION
+    map_packets[0x0907] = ([ "len": 5, "handler": "on_ro_unimplemented" ]); // INVENTORY_TAB
+    map_packets[0x0916] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // REQ_JOIN_GUILD2
+    map_packets[0x096e] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // REQ_MERGE_ITEM
+    map_packets[0x0974] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CANCEL_MERGE_ITEM
+    map_packets[0x097c] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // RANKING
+    map_packets[0x0980] = ([ "len": 7, "handler": "on_ro_unimplemented" ]); // SELECTCART
+    map_packets[0x098d] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // CLAN_CHAT
+    map_packets[0x09a7] = ([ "len": 10, "handler": "on_ro_unimplemented" ]); // REQ_BANKING_DEPOSIT
+    map_packets[0x09a9] = ([ "len": 10, "handler": "on_ro_unimplemented" ]); // REQ_BANKING_WITHDRAW
+    map_packets[0x09ab] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_BANKING_CHECK
+    map_packets[0x09b6] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_BANK_OPEN
+    map_packets[0x09b8] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_BANK_CLOSE
+    map_packets[0x09d4] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // NPC_TRADE_QUIT
+    map_packets[0x09d6] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // NPC_MARKET_PURCHASE
+    map_packets[0x09d8] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // NPC_MARKET_CLOSE
+    map_packets[0x0a16] = ([ "len": 26, "handler": "on_ro_unimplemented" ]); // DYNAMICNPC_CREATE_REQUEST
+    map_packets[0x0a19] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_OPEN_ROULETTE
+    map_packets[0x0a1b] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_ROULETTE_INFO
+    map_packets[0x0a1d] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_CLOSE_ROULETTE
+    map_packets[0x0a1f] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_GENERATE_ROULETTE
+    map_packets[0x0a21] = ([ "len": 3, "handler": "on_ro_unimplemented" ]); // RECV_ROULETTE_ITEM
+    map_packets[0x0a25] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_ACH_REWARD
+    map_packets[0x0a2e] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_CHANGE_TITLE
+    map_packets[0x0a48] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_STYLE_CLOSE
+    map_packets[0x0a49] = ([ "len": 22, "handler": "on_ro_unimplemented" ]); // PRIVATE_AIRSHIP_REQUEST
+    map_packets[0x0a4f] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // REQ_RANDOM_COMBINE_ITEM
+    map_packets[0x0a52] = ([ "len": 20, "handler": "on_ro_unimplemented" ]); // REQ_UPLOAD_MACRO_DETECTOR
+    map_packets[0x0a54] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // UPLOAD_MACRO_DETECTOR_CAPTCHA
+    map_packets[0x0a56] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_APPLY_MACRO_DETECTOR
+    map_packets[0x0a5c] = ([ "len": 18, "handler": "on_ro_unimplemented" ]); // ACK_ANSWER_MACRO_DETECTOR
+    map_packets[0x0a68] = ([ "len": 3, "handler": "on_ro_unimplemented" ]); // UI_OPEN
+    map_packets[0x0a69] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_PREVIEW_MACRO_DETECTOR
+    map_packets[0x0a6c] = ([ "len": 7, "handler": "on_ro_unimplemented" ]); // REQ_PLAYER_AID_IN_RANGE
+    map_packets[0x0a70] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // RANDOM_COMBINE_ITEM_UI_CLOSE
+    map_packets[0x0a77] = ([ "len": 15, "handler": "on_ro_unimplemented" ]); // VIEW_CAMERAINFO
+    map_packets[0x0a97] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // REQ_WEAR_SWITCHEQUIP_ADD
+    map_packets[0x0a99] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // REQ_WEAR_SWITCHEQUIP_REMOVE
+    map_packets[0x0a9c] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_FULLSWITCH
+    map_packets[0x0aa1] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // REFINING_SELECT_ITEM
+    map_packets[0x0aa3] = ([ "len": 9, "handler": "on_ro_unimplemented" ]); // REQ_REFINING
+    map_packets[0x0aa4] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CLOSE_REFINING_UI
+    map_packets[0x0ab5] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // RANDOM_UPGRADE_ITEM_UI_CLOSE
+    map_packets[0x0ab6] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // REQ_RANDOM_UPGRADE_ITEM
+    map_packets[0x0ae6] = ([ "len": 10, "handler": "on_ro_unimplemented" ]); // PARTY_REQ_MASTER_TO_JOIN
+    map_packets[0x0aef] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_CHECK_ATTENDANCE
+    map_packets[0x0af8] = ([ "len": 11, "handler": "on_ro_unimplemented" ]); // PARTY_REQ_ACK_MASTER_TO_JOIN
+    map_packets[0x0b0f] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // NPC_BARTER_MARKET_PURCHASE
+    map_packets[0x0b12] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // NPC_BARTER_MARKET_CLOSE
+    map_packets[0x0b14] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_OPEN_MSGBOX_EXTEND_BODYITEM_SIZE
+    map_packets[0x0b16] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // REQ_EXTEND_BODYITEM_SIZE
+    map_packets[0x0b19] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CLOSE_MSGBOX_EXTEND_BODYITEM_SIZE
+    map_packets[0x0b21] = ([ "len": 13, "handler": "on_ro_unimplemented" ]); // SHORTCUT_KEY_CHANGE2
+    map_packets[0x0b24] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // STATUS_CHANGE
+    map_packets[0x0b46] = ([ "len": 10, "handler": "on_ro_unimplemented" ]); // REQ_ADD_NEW_EMBLEM
+    map_packets[0x0b57] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // NPC_EXPANDED_BARTER_MARKET_PURCHASE
+    map_packets[0x0b58] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // NPC_EXPANDED_BARTER_MARKET_CLOSE
+    map_packets[0x0b59] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // GRADE_ENCHANT_SELECT_EQUIPMENT
+    map_packets[0x0b5b] = ([ "len": 14, "handler": "on_ro_unimplemented" ]); // GRADE_ENCHANT_REQ
+    map_packets[0x0b5c] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // GRADE_ENCHANT_CLOSE_UI
+    map_packets[0x0b6d] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // SE_CASHSHOP_OPEN2
+    map_packets[0x0b90] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CLOSE_REFORM_UI
+    map_packets[0x0b91] = ([ "len": 8, "handler": "on_ro_unimplemented" ]); // ITEM_REFORM
+    map_packets[0x0b9b] = ([ "len": 12, "handler": "on_ro_unimplemented" ]); // REQUEST_RANDOM_ENCHANT
+    map_packets[0x0b9c] = ([ "len": 16, "handler": "on_ro_unimplemented" ]); // REQUEST_PERFECT_ENCHANT
+    map_packets[0x0b9d] = ([ "len": 14, "handler": "on_ro_unimplemented" ]); // REQUEST_UPGRADE_ENCHANT
+    map_packets[0x0b9e] = ([ "len": 12, "handler": "on_ro_unimplemented" ]); // REQUEST_RESET_ENCHANT
+    map_packets[0x0ba0] = ([ "len": 2, "handler": "on_ro_unimplemented" ]); // CLOSE_UI_ENCHANT
+    map_packets[0x0baf] = ([ "len": 16, "handler": "on_ro_unimplemented" ]); // USE_PACKAGEITEM
+    map_packets[0x0bcb] = ([ "len": 4, "handler": "on_ro_unimplemented" ]); // RUNE_REQ_TAG_INFO
+    map_packets[0x0bd8] = ([ "len": 14, "handler": "on_ro_unimplemented" ]); // RUNE_REQ_DECOMPOSE
+    map_packets[0x0be0] = ([ "len": 3, "handler": "on_ro_unimplemented" ]); // RUNE_UI_OPEN
+    map_packets[0x0be9] = ([ "len": 6, "handler": "on_ro_unimplemented" ]); // REQ_EMOTION_EXPANSION
+    map_packets[0x0bec] = ([ "len": 7, "handler": "on_ro_unimplemented" ]); // REQ_BUY_EMOTION_EXPANSION
+    map_packets[0x0bf3] = ([ "len": -1, "handler": "on_ro_unimplemented" ]); // QUEST_STATUS_REQ
+    map_packets[0x0c16] = ([ "len": 9, "handler": "on_ro_unimplemented" ]); // RUNESET_REQ_REWARD
     cfg = base_config();
     cfg["prefix_bytes"] = 4;
+    // 同 char：真 client 送 AID prefix、roBrowser 直接 CZ_ENTER。
+    // packet_keys 混淆開啟時 cmd 非明文，prefix_auto 不判定、
+    // 照舊跳 4 bytes（混淆形狀本來就假設真 client）。
+    cfg["prefix_auto"] = 1;
     cfg["packets"] = merge_imported(map_packets);
     mixed *steps = crypto_steps();
     if (sizeof(steps)) cfg["crypto"] = steps;

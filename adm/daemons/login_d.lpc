@@ -39,23 +39,41 @@ void on_login(int conn, mapping packet) {
         string ip = mmorpg_env("NEOLITH_PUBLIC_IP", "127.0.0.1");
         int a, b, c, d;
         sscanf(ip, "%d.%d.%d.%d", a, b, c, d);
+        int ip_long = a + (b << 8) + (c << 16) + (d << 24);
         mapping server = ([
-            "ip": a + (b << 8) + (c << 16) + (d << 24),
+            "ip": ip_long,
             "port": char_port, "name": "NeolithSharp",
-            "users": 0, "type": 0, "new": 0,
+            "users": 1, "type": 0, "new": 0,
         ]);
+        mapping lt = localtime(time());
         mapping body = ([
             "auth": auth["auth"], "account_id": acct["id"],
-            "login2": auth["login2"], "last_ip": 0,
-            "last_login": "", "sex": acct["sex"],
+            "login2": auth["login2"], "last_ip": ip_long,
+            "last_login": sprintf("%04d-%02d-%02d %02d:%02d:%02d",
+                lt["year"], lt["mon"] + 1, lt["mday"],
+                lt["hour"], lt["min"], lt["sec"]),
+            "sex": acct["sex"],
             "servers": ({ server }),
         ]);
         if (pv->query_packetver() >= 20170315) {
-            server["unknown"] = allocate_buffer(128);
+            // serverAddress（128 bytes）：20170315+ 的 char
+            // server 位址字串 "ip:port"。roBrowser 解析時若含
+            // ':' 會以它覆寫數值 ip/port；以前送全零，client
+            // 只能靠數值欄位。照 rAthena 形狀填實值，讓兩條
+            // 路徑指向同一個 char server。
+            string addr = ip + ":" + char_port;
+            buffer addr_buf = allocate_buffer(128);
+            for (int i = 0; i < sizeof(addr) && i < 127; i++)
+                addr_buf[i] = addr[i];
+            server["unknown"] = addr_buf;
             body["token"] = "";
             mmorpg_conn_send(conn, 0x0ac4, body);
+            write("[login] accept sent 0x0ac4 char=" + addr +
+                  " account " + acct["id"] + "\n");
         } else {
             mmorpg_conn_send(conn, 0x0069, body);
+            write("[login] accept sent 0x0069 char=" + ip + ":" +
+                  char_port + " account " + acct["id"] + "\n");
         }
         return;
     }
