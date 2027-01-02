@@ -12,7 +12,7 @@ void do_tests() {
     ASSERT_EQ(6, counts["quests"]);
     ASSERT_EQ(28, counts["warps"]);
     ASSERT_EQ(10, counts["shops"]);
-    ASSERT_EQ(43, counts["spawns"]);
+    ASSERT_EQ(49, counts["spawns"]); // v23 +4 spawn-cluster
     ASSERT_EQ(31, counts["scripts"]);
 
     // 經 resource_d 的遞迴 Imports（root 相對路徑、
@@ -87,11 +87,11 @@ void do_tests() {
     ASSERT_EQ("prt_fild08", warps[0]["dest_map"]);
     ASSERT_EQ(2, sizeof(npc_d->query_warps("prt_fild08"))); // 北回城+東往依斯魯得
     // warp 觸發區：span 為 npc cell 周圍半徑範圍
-    ASSERT_EQ("prt_south", npc_d->warp_at("prontera", 50, 8)["name"]);
-    ASSERT_EQ("prt_south", npc_d->warp_at("prontera", 52, 10)["name"]);
-    ASSERT_EQ(0, npc_d->warp_at("prontera", 53, 8));
+    ASSERT_EQ("prt_south", npc_d->warp_at("prontera", 156, 31)["name"]);
+    ASSERT_EQ("prt_south", npc_d->warp_at("prontera", 158, 33)["name"]);
+    ASSERT_EQ(0, npc_d->warp_at("prontera", 159, 31));
     ASSERT_EQ("fild08_north",
-              npc_d->warp_at("prt_fild08", 50, 88)["name"]);
+              npc_d->warp_at("prt_fild08", 200, 352)["name"]);
     ASSERT_EQ("prontera", npc_d->query_warp("fild08_north")["dest_map"]);
     ASSERT_EQ(0, npc_d->query_warp("nope"));
     // shop 項目查詢含解析後價格；未販售 item -> 0

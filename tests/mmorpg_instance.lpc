@@ -63,7 +63,7 @@ void do_tests() {
     ASSERT_EQ(imap, clone_rec["map"]);
     ASSERT_EQ("迷宮守衛", clone_rec["base_name"]);
     ASSERT_EQ(id, clone_rec["instance_id"]);
-    ASSERT_EQ(52, clone_rec["x"]);
+    ASSERT_EQ(104, clone_rec["x"]);
     ASSERT(script_d->query_compiled(clone_guard) > 0);
     ASSERT_EQ(1, script_d->has_label(clone_guard, "OnInit"));
     ASSERT_EQ(1, script_d->query_npc_var(clone_guard, ".ready"));

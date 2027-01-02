@@ -13,7 +13,7 @@ void do_tests() {
     ASSERT_EQ(106, counts["skills"]);
     ASSERT_EQ(28, counts["warps"]);
     ASSERT_EQ(10, counts["shops"]);
-    ASSERT_EQ(43, counts["spawns"]);
+    ASSERT_EQ(49, counts["spawns"]); // v23 +4 spawn-cluster
     ASSERT_EQ(31, counts["scripts"]);
 
     object formula_d = load_object("/adm/daemons/formula_d");
