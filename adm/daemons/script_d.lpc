@@ -91,6 +91,7 @@ nosave mapping compile_stats; // 最近一次 compile_all 統計（OnInit 覆蓋
 nosave mapping pattern_sets;  // npc -> set_no -> ([ "active":0/1,
                               //   "patterns": ({ ({ regex, label }) }) ])
 nosave string last_event_status; // 最近一次事件執行狀態
+nosave mapping timer_log_counts; // "npc:label" -> OnTimer 成功次數（log 節流）
 // OnTouch 觸發形狀是本遊戲的 LPC 設定：
 int touch_radius;           // 距 NPC 的 Chebyshev 格數
 int touch_cooldown;         // 同一角色再次觸發前的秒數
@@ -1628,9 +1629,25 @@ int run_script_label(int script_id, string npc, string label,
     }
     sync_out(d);
     last_event_status = result["status"];
-    write("[script] event " + npc + " " + label + " -> " +
-          result["status"] +
-          (p ? " (" + p["name"] + ")" : "") + "\n");
+    // OnTimer 成功 log 節流：每 2 秒一跳的 NPC 會把登入連線
+    // log 淹沒。成功只記第 1 次與每 30 次（附累計數）；
+    // error/suspended 上方已記、這裡照記不節流。
+    int log_it = 1;
+    string throttle_note = "";
+    if (result["status"] == "ended" && strlen(label) > 7 &&
+        label[0..6] == "OnTimer") {
+        if (!timer_log_counts) timer_log_counts = ([]);
+        string key = npc + ":" + label;
+        int n = (timer_log_counts[key] ? timer_log_counts[key] : 0) + 1;
+        timer_log_counts[key] = n;
+        log_it = (n == 1 || n % 30 == 0);
+        throttle_note = " (x" + n + ", timer log throttled)";
+    }
+    if (log_it)
+        write("[script] event " + npc + " " + label + " -> " +
+              result["status"] +
+              (p ? " (" + p["name"] + ")" : "") +
+              throttle_note + "\n");
     return 1;
 }
 

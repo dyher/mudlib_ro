@@ -5,5 +5,17 @@ inherit "/adm/obj/master_demo";
 
 void epilog(int load_empty) {
     if (load_empty) return;
-    load_object("/adm/boot")->start(0);
+    // v20 防舊版：port 被舊 server 佔住時 bind 拋錯，舊形狀
+    // 只 log 一行、程序還活著像正常 server，瀏覽器其實連到
+    // 舊版（實機 v19 完全沒變就是這個形狀）。啟動失敗直接
+    // 大字警告並結束程序，不假裝開服成功。
+    mixed err = catch(load_object("/adm/boot")->start(0));
+    if (err) {
+        write("\n==================================================\n");
+        write("[FATAL] server start failed: " + err + "\n");
+        write("[FATAL] port likely held by an OLD server window.\n");
+        write("[FATAL] Close ALL old RO server windows, then start again.\n");
+        write("==================================================\n");
+        shutdown(1);
+    }
 }

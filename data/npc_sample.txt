@@ -7,25 +7,30 @@
 //   map,x,y,spanx,spany<TAB>monster<TAB>Name<TAB>mobid,amount,delay1,delay2
 // Header lines are parsed (warp/shop/monster/script identity) and
 // script bodies execute through script_d (see adm/daemons/script_d.lpc).
-// Coordinates are scaled to this skeleton's 100x100 demo prontera.
+// v17: field monster/script coords scaled to real map dims too
+// (were 100x100 synthetic; warp arrival at e.g. prt_fild08
+// 200,360 had no monsters nearby to test attack).
+// v16: warp trigger/dest coordinates are scaled to real map
+// dimensions (prontera 312x392 etc.) so warps sit at map edges,
+// not inside the real map. NPC/monster cluster stays near 50,50.
 
 // Warps: 普隆德拉四門 <-> 周邊原野，北原野再通迷宮入口與
 // 東北原野，東原野與東北原野互通（warp 網互通含回城；
 // 未載入地圖的 warp 仍優雅失敗，node 分圖時跨 process 路由）。
-prontera,50,8,0	warp	prt_south	2,2,prt_fild08,50,90
-prt_fild08,50,88,0	warp	fild08_north	2,2,prontera,50,10
-prontera,50,92,0	warp	prt_north	2,2,prt_fild01,50,10
-prt_fild01,50,8,0	warp	fild01_south	2,2,prontera,50,90
-prontera,8,50,0	warp	prt_west	2,2,prt_fild00,88,50
-prt_fild00,92,50,0	warp	fild00_east	2,2,prontera,10,50
-prontera,92,50,0	warp	prt_east	2,2,prt_fild06,12,50
-prt_fild06,8,50,0	warp	fild06_west	2,2,prontera,90,50
-prt_fild01,50,88,0	warp	fild01_maze	2,2,prt_maze01,50,10
-prt_maze01,50,8,0	warp	maze01_south	2,2,prt_fild01,50,86
-prt_fild01,72,60,0	warp	fild01_northeast	2,2,prt_fild05,50,10
-prt_fild05,50,8,0	warp	fild05_south	2,2,prt_fild01,68,60
-prt_fild05,65,55,0	warp	fild05_southeast	2,2,prt_fild06,50,85
-prt_fild06,50,88,0	warp	fild06_north	2,2,prt_fild05,63,55
+prontera,156,31,0	warp	prt_south	2,2,prt_fild08,200,360
+prt_fild08,200,352,0	warp	fild08_north	2,2,prontera,156,39
+prontera,156,361,0	warp	prt_north	2,2,prt_fild01,200,40
+prt_fild01,200,32,0	warp	fild01_south	2,2,prontera,156,353
+prontera,25,196,0	warp	prt_west	2,2,prt_fild00,352,200
+prt_fild00,368,200,0	warp	fild00_east	2,2,prontera,31,196
+prontera,287,196,0	warp	prt_east	2,2,prt_fild06,46,170
+prt_fild06,30,170,0	warp	fild06_west	2,2,prontera,281,196
+prt_fild01,200,352,0	warp	fild01_maze	2,2,prt_maze01,100,20
+prt_maze01,100,16,0	warp	maze01_south	2,2,prt_fild01,200,344
+prt_fild01,288,240,0	warp	fild01_northeast	2,2,prt_fild05,200,40
+prt_fild05,200,32,0	warp	fild05_south	2,2,prt_fild01,272,240
+prt_fild05,260,220,0	warp	fild05_southeast	2,2,prt_fild06,190,289
+prt_fild06,190,299,0	warp	fild06_north	2,2,prt_fild05,252,220
 
 // Tool dealer shop near spawn: Red Potion / Fly Wing / Apple.
 // Price -1 means "use item_db Buy price" (rAthena convention).
@@ -79,7 +84,7 @@ L_warp:
 	mes "[嚮導]";
 	mes "送你去 prt_fild08 原野。";
 	close2;
-	warp "prt_fild08", 50, 90;
+	warp "prt_fild08", 200, 360;
 	end;
 L_bye:
 	mes "[嚮導]";
@@ -139,8 +144,12 @@ OnInit:
 	end;
 OnTimer2000:
 	.ticks = .ticks + 1;
-	announce "[公告] 委託嚮導計時 " + .ticks +
-	    "：小心波利！";
+	// 公告節流：計時照常每 2 秒跳（.ticks 供對話顯示），
+	// 但全圖公告 30 跳一次（約 60 秒），不刷 server log /
+	// 玩家聊天欄，登入連線 log 才看得見。
+	if (.ticks % 30 == 0)
+		announce "[公告] 委託嚮導計時 " + .ticks +
+		    "：小心波利！";
 	initnpctimer;
 	end;
 OnTouch:
@@ -542,7 +551,7 @@ prontera,46,58,4	script	委託員	105,{
 }
 
 // 野外 NPC（prt_fild08）：休息回復／回城。
-prt_fild08,48,84,4	script	野外獵人	105,{
+prt_fild08,192,336,4	script	野外獵人	105,{
 	mes "[野外獵人]";
 	mes "原野上綠棉蟲、瘋兔和羅達蛙不少，";
 	mes "累了就坐下歇歇，我這兒安全。";
@@ -569,15 +578,23 @@ L_bye:
 
 // Monster spawns (the resident Poring comes from this line + mob_db).
 prontera,53,54,3,3	monster	Poring	1002,1,5000,0
+// v23: attack-test cluster right around spawn 50,50 (obvious)
+prontera,46,53,2,2	monster	波利	1002,2,5000,0
+prontera,54,46,2,2	monster	波利	1002,2,5000,0
+prontera,45,45,2,2	monster	瘋兔	1063,1,5000,0
+prontera,56,56,2,2	monster	綠棉蟲	1007,1,5000,0
 prontera,30,30,5,5	monster	Scorpion	1001,2,30000,0
-prt_fild08,45,85,3,3	monster	Poring	1002,2,5000,0
+prt_fild08,180,340,3,3	monster	Poring	1002,2,5000,0
+// v17 attack-test porings near south-gate arrival (200,360)
+prt_fild08,194,354,2,2	monster	波利	1002,2,5000,0
+prt_fild08,207,355,2,2	monster	綠棉蟲	1007,1,5000,0
 // 原野代表怪（繁中 spawn 名；Ai 01 被動，避開傳送落點 50,90）。
-prt_fild08,40,80,3,3	monster	綠棉蟲	1007,2,5000,0
-prt_fild08,60,80,3,3	monster	瘋兔	1063,2,5000,0
-prt_fild08,55,75,3,3	monster	羅達蛙	1012,1,8000,0
+prt_fild08,160,320,3,3	monster	綠棉蟲	1007,2,5000,0
+prt_fild08,203,352,2,2	monster	瘋兔	1063,2,5000,0
+prt_fild08,220,300,3,3	monster	羅達蛙	1012,1,8000,0
 
 // ---- 周邊地圖入口守衛（繁中；回城/休息/警告）----
-prt_fild00,86,52,4	script	西原野守衛	105,{
+prt_fild00,344,208,4	script	西原野守衛	105,{
 	mes "[西原野守衛]";
 	mes "這裡是普隆德拉西原野，小雞和蒼蠅不少，";
 	mes "綠棉蟲、瘋兔也常在草叢裡。累了就回城休息。";
@@ -602,7 +619,7 @@ L_bye:
 	end;
 }
 
-prt_fild01,52,14,4	script	北原野守衛	105,{
+prt_fild01,208,56,4	script	北原野守衛	105,{
 	mes "[北原野守衛]";
 	mes "北原野有波利、搖滾蝗蟲和大嘴鳥，";
 	mes "再往北是迷宮森林入口，東北邊通往岩壁原野。";
@@ -627,7 +644,7 @@ L_bye:
 	end;
 }
 
-prt_fild05,52,14,4	script	東北原野守衛	105,{
+prt_fild05,208,56,4	script	東北原野守衛	105,{
 	mes "[東北原野守衛]";
 	mes "這片岩壁原野有獸人戰士出沒，他們會主動攻擊，";
 	mes "虎蠅和螞蟻也不少。沒把握就先回城補給。";
@@ -652,7 +669,7 @@ L_bye:
 	end;
 }
 
-prt_fild06,14,52,4	script	東原野守衛	105,{
+prt_fild06,53,176,4	script	東原野守衛	105,{
 	mes "[東原野守衛]";
 	mes "東原野水池邊有羅達蛙和馬林，";
 	mes "蘑菇、毒蘑菇、毒魔菇也很多，小心中毒。";
@@ -682,7 +699,7 @@ L_bye:
 // "<id>@迷宮守衛"），OnInit 在實例內重跑（.ready 為 clone
 // 獨立作用域、'guard_ready 落實例變數），對話可完成試煉
 // 結算獎勵與冷卻（instance_complete）。
-prt_maze01,52,14,4	script	迷宮守衛	105,{
+prt_maze01,104,28,4	script	迷宮守衛	105,{
 	.talks = .talks + 1;
 	mes "[迷宮守衛]";
 	mes "前面是迷宮森林，盜蟲、蝙蝠和殭屍都會主動攻擊，";
@@ -723,32 +740,32 @@ OnInit:
 }
 
 // ---- 周邊生態 spawn 分佈（繁中 spawn 名）----
-prt_fild08,30,60,3,3	monster	蟲蛹	1008,2,8000,0
-prt_fild08,70,60,3,3	monster	蘑菇	1014,2,8000,0
-prt_fild00,30,30,3,3	monster	小雞	1049,2,5000,0
-prt_fild00,60,70,3,3	monster	蒼蠅	1011,2,5000,0
-prt_fild00,45,45,3,3	monster	綠棉蟲	1007,2,5000,0
-prt_fild00,70,25,3,3	monster	瘋兔	1063,1,8000,0
-prt_fild01,50,50,3,3	monster	波利	1002,2,5000,0
-prt_fild01,30,60,3,3	monster	小波利	1113,2,5000,0
-prt_fild01,25,30,3,3	monster	搖滾蝗蟲	1025,2,8000,0
-prt_fild01,75,30,3,3	monster	大嘴鳥	1019,1,10000,0
-prt_fild01,70,60,2,2	monster	曼陀羅魔花	1020,1,10000,0
-prt_fild05,35,55,3,3	monster	獸人戰士	1023,2,15000,0
-prt_fild05,50,70,3,3	monster	搖滾蝗蟲	1025,2,8000,0
-prt_fild05,30,30,3,3	monster	虎蠅	1004,2,8000,0
-prt_fild05,50,88,3,3	monster	安德烈蟲	1111,2,10000,0
-prt_fild06,40,40,3,3	monster	蘑菇	1014,2,8000,0
-prt_fild06,42,40,3,3	monster	馬林	1242,1,10000,0
-prt_fild06,65,65,3,3	monster	毒蘑菇	1077,2,10000,0
-prt_fild06,55,30,3,3	monster	毒魔菇	1031,1,12000,0
-prt_fild06,30,70,3,3	monster	樹精	1010,1,10000,0
-prt_fild06,75,40,3,3	monster	羅達蛙	1012,1,8000,0
-prt_maze01,35,45,3,3	monster	盜蟲	1051,2,10000,0
-prt_maze01,65,45,3,3	monster	蝙蝠	1005,2,10000,0
-prt_maze01,50,70,3,3	monster	殭屍	1015,2,15000,0
-prt_maze01,30,75,3,3	monster	毒魔菇	1031,1,12000,0
-prt_maze01,70,75,3,3	monster	盜蟲	1051,1,10000,0
+prt_fild08,120,240,3,3	monster	蟲蛹	1008,2,8000,0
+prt_fild08,280,240,3,3	monster	蘑菇	1014,2,8000,0
+prt_fild00,120,120,3,3	monster	小雞	1049,2,5000,0
+prt_fild00,240,280,3,3	monster	蒼蠅	1011,2,5000,0
+prt_fild00,180,180,3,3	monster	綠棉蟲	1007,2,5000,0
+prt_fild00,280,100,3,3	monster	瘋兔	1063,1,8000,0
+prt_fild01,200,200,3,3	monster	波利	1002,2,5000,0
+prt_fild01,120,240,3,3	monster	小波利	1113,2,5000,0
+prt_fild01,100,120,3,3	monster	搖滾蝗蟲	1025,2,8000,0
+prt_fild01,300,120,3,3	monster	大嘴鳥	1019,1,10000,0
+prt_fild01,280,240,2,2	monster	曼陀羅魔花	1020,1,10000,0
+prt_fild05,140,220,3,3	monster	獸人戰士	1023,2,15000,0
+prt_fild05,200,280,3,3	monster	搖滾蝗蟲	1025,2,8000,0
+prt_fild05,120,120,3,3	monster	虎蠅	1004,2,8000,0
+prt_fild05,200,352,3,3	monster	安德烈蟲	1111,2,10000,0
+prt_fild06,152,136,3,3	monster	蘑菇	1014,2,8000,0
+prt_fild06,159,136,3,3	monster	馬林	1242,1,10000,0
+prt_fild06,247,221,3,3	monster	毒蘑菇	1077,2,10000,0
+prt_fild06,209,102,3,3	monster	毒魔菇	1031,1,12000,0
+prt_fild06,114,238,3,3	monster	樹精	1010,1,10000,0
+prt_fild06,285,136,3,3	monster	羅達蛙	1012,1,8000,0
+prt_maze01,70,90,3,3	monster	盜蟲	1051,2,10000,0
+prt_maze01,130,90,3,3	monster	蝙蝠	1005,2,10000,0
+prt_maze01,100,140,3,3	monster	殭屍	1015,2,15000,0
+prt_maze01,60,150,3,3	monster	毒魔菇	1031,1,12000,0
+prt_maze01,140,150,3,3	monster	盜蟲	1051,1,10000,0
 
 // 鐵匠：精煉說明（實際精煉走封包 0x00b5，規則 item_d
 // refine_config）；對話以 getequiprefinerycnt 顯示目前武器
@@ -967,15 +984,15 @@ L_third_bye:
 // ---- 依斯魯得（izlude）/ 吉芬（geffen）區域 ----
 // warp 網：prt_fild08 東 <-> izlude 西、izlude 東 <-> prt_fild07；
 // prt_fild00 西 <-> geffen 東、geffen 西 <-> gef_fild00。
-// 形狀比照 rAthena 城鎮連通，座標為本骨架 100x100 格子。
-prt_fild08,88,50,0	warp	fild08_izlude	2,2,izlude,12,50
-izlude,8,50,0	warp	izlude_west	2,2,prt_fild08,86,50
-izlude,92,50,0	warp	izlude_east	2,2,prt_fild07,12,50
-prt_fild07,8,50,0	warp	fild07_west	2,2,izlude,90,50
-prt_fild00,8,50,0	warp	fild00_geffen	2,2,geffen,90,50
-geffen,92,50,0	warp	geffen_east	2,2,prt_fild00,10,50
-geffen,8,50,0	warp	geffen_west	2,2,gef_fild00,88,50
-gef_fild00,92,50,0	warp	gef_fild00_east	2,2,geffen,10,50
+// 形狀比照 rAthena 城鎮連通，warp 座標依真地圖尺寸縮放（v16）。
+prt_fild08,352,200,0	warp	fild08_izlude	2,2,izlude,32,150
+izlude,21,150,0	warp	izlude_west	2,2,prt_fild08,344,200
+izlude,247,150,0	warp	izlude_east	2,2,prt_fild07,48,200
+prt_fild07,32,200,0	warp	fild07_west	2,2,izlude,241,150
+prt_fild00,32,200,0	warp	fild00_geffen	2,2,geffen,216,120
+geffen,221,120,0	warp	geffen_east	2,2,prt_fild00,40,200
+geffen,19,120,0	warp	geffen_west	2,2,gef_fild00,352,200
+gef_fild00,368,200,0	warp	gef_fild00_east	2,2,geffen,24,120
 
 // 依斯魯得商店：道具/武器（新手衛星城形狀）。
 izlude,47,47,4	shop	依斯魯得道具商人	83,501:-1,502:-1,512:15,601:-1,602:-1
@@ -1005,7 +1022,7 @@ L_field:
 	mes "[依斯魯得嚮導]";
 	mes "東原野有波利與綠棉蟲，適合練手。送你過去。";
 	close2;
-	warp "prt_fild07", 12, 50;
+	warp "prt_fild07", 48, 200;
 	end;
 L_bye:
 	mes "[依斯魯得嚮導]";
@@ -1035,7 +1052,7 @@ L_field:
 	mes "[吉芬嚮導]";
 	mes "西原野有樹精與蘑菇，小心毒蘑菇。送你過去。";
 	close2;
-	warp "gef_fild00", 88, 50;
+	warp "gef_fild00", 352, 200;
 	end;
 L_bye:
 	mes "[吉芬嚮導]";
@@ -1044,7 +1061,7 @@ L_bye:
 	end;
 }
 
-prt_fild07,14,52,4	script	依斯魯得原野守衛	105,{
+prt_fild07,56,208,4	script	依斯魯得原野守衛	105,{
 	mes "[依斯魯得原野守衛]";
 	mes "這裡是依斯魯得東原野，波利、綠棉蟲和瘋兔不少，池邊有羅達蛙。";
 	next;
@@ -1068,7 +1085,7 @@ L_bye:
 	end;
 }
 
-gef_fild00,86,52,4	script	吉芬原野守衛	105,{
+gef_fild00,344,208,4	script	吉芬原野守衛	105,{
 	mes "[吉芬原野守衛]";
 	mes "吉芬西原野有樹精、蘑菇和曼陀羅魔花，虎蠅會主動攻擊，法師們小心詠唱被打斷。";
 	next;
@@ -1094,15 +1111,15 @@ L_bye:
 
 // 城鎮/原野 spawn（繁中名；避開 warp 落點與 NPC）。
 izlude,50,30,3,3	monster	波利	1002,1,5000,0
-prt_fild07,40,40,3,3	monster	波利	1002,2,5000,0
-prt_fild07,60,60,3,3	monster	綠棉蟲	1007,2,5000,0
-prt_fild07,50,30,3,3	monster	瘋兔	1063,2,5000,0
-prt_fild07,70,35,3,3	monster	羅達蛙	1012,1,8000,0
-gef_fild00,40,40,3,3	monster	樹精	1010,2,8000,0
-gef_fild00,60,65,3,3	monster	蘑菇	1014,2,8000,0
-gef_fild00,35,65,3,3	monster	毒蘑菇	1077,1,10000,0
-gef_fild00,65,35,3,3	monster	曼陀羅魔花	1020,1,10000,0
-gef_fild00,50,50,3,3	monster	虎蠅	1004,1,8000,0
+prt_fild07,160,160,3,3	monster	波利	1002,2,5000,0
+prt_fild07,240,240,3,3	monster	綠棉蟲	1007,2,5000,0
+prt_fild07,200,120,3,3	monster	瘋兔	1063,2,5000,0
+prt_fild07,280,140,3,3	monster	羅達蛙	1012,1,8000,0
+gef_fild00,160,160,3,3	monster	樹精	1010,2,8000,0
+gef_fild00,240,260,3,3	monster	蘑菇	1014,2,8000,0
+gef_fild00,140,260,3,3	monster	毒蘑菇	1077,1,10000,0
+gef_fild00,260,140,3,3	monster	曼陀羅魔花	1020,1,10000,0
+gef_fild00,200,200,3,3	monster	虎蠅	1004,1,8000,0
 
 // 副本守衛：封印試煉場 instance 範例（建立/進入/重置/銷毀，
 // instance 變數 'visits 記錄進入次數；規則 instance_d）。
@@ -1373,10 +1390,10 @@ L_exp_bye:
 // <-> 吉芬城堡入口。佔領/寶箱/守城傳送規則在 woe_d，
 // @woe status 看歸屬、@woe warp 回自家城堡、@woe treasure
 // 會長領寶箱（GM @woe start/stop 手動開關攻城）。
-prontera,88,88,0	warp	prt_castle	2,2,prtg_cas01,50,92
-prtg_cas01,50,94,0	warp	cas01_prt	2,2,prontera,86,86
-geffen,88,88,0	warp	gef_castle	2,2,gefg_cas01,50,92
-gefg_cas01,50,94,0	warp	cas01_gef	2,2,geffen,86,86
+prontera,275,345,0	warp	prt_castle	2,2,prtg_cas01,110,202
+prtg_cas01,110,207,0	warp	cas01_prt	2,2,prontera,268,337
+geffen,211,211,0	warp	gef_castle	2,2,gefg_cas01,110,202
+gefg_cas01,110,207,0	warp	cas01_gef	2,2,geffen,206,206
 
 prontera,60,58,4	script	城堡管理員	105,{
 	mes "[城堡管理員]";
@@ -1423,11 +1440,11 @@ L_cas_collect:
 	close;
 	end;
 L_prt_cas:
-	warp "prtg_cas01", 50, 92;
+	warp "prtg_cas01", 110, 202;
 	close;
 	end;
 L_gef_cas:
-	warp "gefg_cas01", 50, 92;
+	warp "gefg_cas01", 110, 202;
 	close;
 	end;
 L_cas_bye:
@@ -1650,8 +1667,8 @@ L_pet_bye:
 
 // ---- 拉薩尼亞（lasagna，喵族村）----
 // warp：izlude 北 <-> lasagna 南（飛空艇形狀簡化為 warp）。
-izlude,50,92,0	warp	izlude_lasagna	2,2,lasagna,50,12
-lasagna,50,8,0	warp	lasagna_izlude	2,2,izlude,50,90
+izlude,134,276,0	warp	izlude_lasagna	2,2,lasagna,200,48
+lasagna,200,32,0	warp	lasagna_izlude	2,2,izlude,134,270
 lasagna,47,47,4	shop	拉薩尼亞道具商人	83,501:-1,502:-1,512:15,601:-1,602:-1
 lasagna,50,55,4	script	拉薩尼亞嚮導	105,{
 	mes "[拉薩尼亞嚮導]";
@@ -1668,7 +1685,7 @@ L_izlude:
 	mes "[拉薩尼亞嚮導]";
 	mes "飛空艇送你去依斯魯得。";
 	close2;
-	warp "izlude", 50, 88;
+	warp "izlude", 134, 264;
 	end;
 L_bye:
 	mes "[拉薩尼亞嚮導]";
